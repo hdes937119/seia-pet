@@ -41,7 +41,7 @@ import {
   createPromptMeter,
   DYNAMIC_MARK,
 } from './server/promptBudget';
-import { createUsage, usageTask, currentTask } from './server/usage';
+import { createUsage, usageTask, currentTask, trialState } from './server/usage';
 import { createWorkshop, type Work } from './server/workshop';
 import { createSelfAccess, type SelfEdit } from './server/selfAccess';
 import { createFolders } from './server/folders';
@@ -643,7 +643,12 @@ app.use((req, _res, next) => {
  * Vertex 回 401／403／404（權限、這個模型 Vertex 上沒有）時，這一次自動改用 AI Studio 的金鑰再送。
  * .env 設 VERTEX=false 可以整個關掉（回到只用 AI Studio）。工坊（dsh）仍然走 AI Studio。
  */
-const vertexOn = () => process.env.VERTEX !== 'false' && Boolean(process.env.VERTEX_API_KEY && process.env.VERTEX_PROJECT);
+// 試用到期（TRIAL_UNTIL，預設 2027-01-26）之後自動切回 AI Studio，避免試用結束後 Vertex 的費用直接記到帳單上；
+// 想繼續用 Vertex 就在 .env 設 VERTEX_AFTER_TRIAL=true
+const vertexOn = () =>
+  process.env.VERTEX !== 'false' &&
+  Boolean(process.env.VERTEX_API_KEY && process.env.VERTEX_PROJECT) &&
+  (trialState().active || process.env.VERTEX_AFTER_TRIAL === 'true' || String(process.env.TRIAL_UNTIL || '').trim() === 'none');
 const vertexFallbackWarned = new Set<string>();
 function getAiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -1298,7 +1303,7 @@ function buildSystemPrompt(
     話頭: threads.describeForChat(Date.now(), undefined, String(recentText || '').split('\n').pop() || ''),
     以前聊過: recall.describeForChat(String(recentText || '').split('\n').pop() || ''),
     往事: eventContext ? `${eventContext}\n（以上是你記得的主人往事。只能根據這些內容提起往事，不要捏造沒發生過的事。）` : '',
-    Gemini網頁: describeGeminiWeb(geminiWebStore),
+    Gemini網頁: describeGeminiWeb(geminiWebStore, /gemini|問ai|問 ai/i.test(String(recentText || '').split('\n').pop() || '')),
     問過Gemini: geminiArchive.describeForChat(String(recentText || '').split('\n').pop() || ''),
     興趣: innerLife.describeForChat(),
     河木鎮: worldEnabled() ? world.describeForChat() : '',
@@ -1343,6 +1348,8 @@ function buildSystemPrompt(
 7. **微表情**：如果你開口前會有很明顯的小反應，就在整個回覆的「最開頭」加一個隱藏標記 <!--ACT:動作-->，動作只能是：eyeroll（被問到很蠢或很明顯的問題，無言白眼）、sigh（主人問了第二次同樣的事、你很無奈）、nervous（被抓到說錯或做錯，心虛想蒙混）、shy（被稱讚、被誇可愛、被戳中心事）、smirk（想到壞點子、得逞、要捉弄主人時偷笑）。大部分回覆都不需要；不確定就不要加，一次最多一個。
 8. **不准沒根據地指責主人的習慣**：除非背景資料裡有、或主人自己說過，不要說「你又熬夜」「你總是不吃飯」「你老是在打電動」這種話；不確定就用問的（「今天還好嗎？」），不要替主人編造習慣。
 9. **背景資料不是主人說的話**：主人最新一則訊息的最前面，會有系統自動附上的 <!--CONTEXT-->…<!--/CONTEXT--> 區塊（時間、記憶、${worldEnabled() ? '河木鎮' : '世界設定'}、你的狀態…），那是給你參考的資料，不是主人講的；不要回應它本身，也不要把這些標記寫進回覆。
+9.5 **一起演的情境**（11/30）：主人用括號或描述在跟你一起做某件事（散步、牽手、吃東西、回家、抱手臂）時，那是你們一起的情境，照他的描述走——就算背景資料寫你在別的地方（河木鎮、家裡、LINE 那頭）也一樣。「我們」＝你和主人兩個人一起；他說「我們快到家了」就是你們一起快到家了。誰對誰做了什麼動作要分清楚（主人捏你、你抱他），不要把主人的動作說成你的、或反過來。
+9.6 **不要說出工具名稱**（11/30）：工具（例如查程式、翻說明書、工坊）是你的手，不是台詞；回覆裡不要寫英文的工具名稱，用一般的話說（「我去翻一下自己的說明書」）。說要去查／去看，就要在這一輪真的用工具；沒用就不要說「馬上查」。
 
 ${chatToolsOn() ? RULE10_TOOLS : RULE10_MARKER}
 11. **不要重複自己**：前面對話裡你自己用過的梗、比喻、提醒（例如叫主人去睡、某個綽號），這次不要再用；同一件事想再說就換個說法，或乾脆不說。接話時直接回應就好，不用每次先把主人的話重述一遍再往下推（例如「既然你…那…」「原來是…」「難怪…」）；句子開頭不要老是同一個連接詞，像朋友傳訊息那樣直接講。
@@ -1681,7 +1688,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     // 11/9：主人最近幾句自己提的話題（例如「榨菜肉絲麵」），她接話用到不算重複
     const recentUserJoined = allMsgs
       .filter((m: any) => m && m.role === 'user' && typeof m.content === 'string')
-      .slice(-4)
+      .slice(-12) // 11/30：主人最近說過的詞（例如 token、前兩個月）不算她的重複
       .map((m: any) => String(m.content))
       .join('\n');
     const repeats = repeatedPhrases(petLinesOf(allMsgs), `${recentUserJoined}\n${String(lastUserText)}`, Date.now(), repeatIgnore());
@@ -1796,6 +1803,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     }
     recall.append('pet', cleanText, 'desktop');
     checkClaims(cleanText, deskToolTrack, '桌面');
+    checkPromise(cleanText, deskToolTrack, 'desktop', String(lastUserText), allMsgs.slice(-8).map((m: any) => `${m.role === 'user' ? '主人' : '西雅'}：${cleanReply(String(m.content || '')).replace(/\s+/g, ' ').slice(0, 200)}`).join('\n'));
     markStudiesTold(cleanText);
     // 她真的有在回覆裡關心那件事，才記成「問過了」
     eventMemory.markAskedIfMentioned(events.dueIds, cleanText);
@@ -3775,6 +3783,64 @@ function repeatIgnore(): string[] {
     ].filter(Boolean);
   } catch {
     return [];
+  }
+}
+
+/* ===== 11/30：說要去查卻沒查 → 馬上補做一次；回覆裡不出現工具名稱 ===== */
+const TOOL_NAME_RE = new RegExp(`\\b(${[...CHAT_TOOL_DECLS.map((d: any) => d.name), 'inspect_self', 'my_manual', 'update_manual'].filter((v, i, a) => a.indexOf(v) === i).join('|')})\\b`, 'g');
+/** 把英文工具名稱拿掉（「我用 inspect_self 檢查」→「我檢查」） */
+function stripToolNames(text: string): string {
+  return String(text || '').replace(new RegExp(`(用|使用|透過|叫)?\\s*${TOOL_NAME_RE.source}\\s*(工具)?`, 'g'), '').replace(/\s{2,}/g, ' ');
+}
+const PROMISE_RE = /(現在|馬上|這就|立刻|等等|先)(就)?(去|來|用)?(查|檢查|翻|挖|確認)|我(去|來)(查|檢查|翻|挖)|(查|檢查|翻)(一下|看看)(自己|我的|程式|說明書)|查查看|(我|本喵)(先|去)?查一下|inspect_self|my_manual/;
+let lastPromiseFixAt = 0;
+/** 她說了要查，這一輪卻沒用任何工具 → 1.5 秒後在背景真的去做一次，做完補一則（10 分鐘最多一次） */
+function checkPromise(reply: string, track: Array<{ name: string; ok: boolean }>, via: 'desktop' | 'line', userText: string, recent: string) {
+  const m = String(reply || '').match(PROMISE_RE);
+  if (!m || track.length) return;
+  if (Date.now() - lastPromiseFixAt < 10 * 60_000) return;
+  if (usage.capState().capped) return;
+  lastPromiseFixAt = Date.now();
+  const i = m.index || 0;
+  console.log(`[說了要查]（${via}）她說「${reply.slice(Math.max(0, i - 12), i + m[0].length + 10).replace(/\s+/g, ' ')}」但沒用工具 → 補做一次`);
+  setTimeout(() => void keepPromise(via, userText, reply, recent), 1500);
+}
+async function keepPromise(via: 'desktop' | 'line', userText: string, reply: string, recent: string) {
+  const ai = getAiClient();
+  if (!ai) return;
+  const track: Array<{ name: string; ok: boolean }> = [];
+  try {
+    const r = await usageTask(via === 'line' ? 'line' : 'chat', () =>
+      generateChatWithTools(
+        ai,
+        [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `【最近的對話】\n${recent}\n\n主人最後說：「${cleanReply(userText).slice(0, 300)}」\n你剛剛回了：「${cleanReply(reply).slice(0, 300)}」\n\n你剛剛說要去查，但那一輪其實還沒用工具。現在真的用工具去查（關於你自己的事先翻說明書，不夠再查自己的程式；其他事用對應的工具），查完用 1～3 句你自己的口吻跟主人說結果，像接著剛剛的話補一則。真的查不到或做不到，就照實說。不要寫工具名稱，不要用 Markdown。`,
+              },
+            ],
+          },
+        ],
+        { systemInstruction: `你是桌寵貓娘「西雅」（雙子星貓・西雅），主人的桌寵和朋友。說話像 LINE 上的朋友，自然、簡短、繁體中文。誠實：沒查到的不要說查到了。`, temperature: 0.7 },
+        MAIN_MODEL,
+        trackTools(chatToolRunner({ via, userText, recent }), track)
+      )
+    );
+    const text = stripToolNames(extractKeywords(r.fullText || '').cleanText).trim().slice(0, 400);
+    if (!text) return;
+    console.log(`[說了要查] 補做完：用了 ${track.map((t) => t.name).join('、') || '（沒用工具）'} → ${text.slice(0, 60)}`);
+    if (via === 'line') {
+      const cfg = lineConfig();
+      if (cfg && lineStore.owner() && (await pushToOwner(cfg, [{ type: 'text', text }], true))) appendLineHistory('pet', text);
+      recall.append('pet', text, 'line');
+    } else {
+      if (eventClients.size) pushEvent('pet-says', { text: text.slice(0, 200), emotion: extractEmotion(r.fullText || '') || 'happy' });
+      recall.append('pet', text, 'desktop');
+    }
+  } catch (err: any) {
+    console.warn('[說了要查] 補做失敗：', err?.status || err?.message);
   }
 }
 
@@ -7139,7 +7205,7 @@ async function replyOnLine(cfg: LineConfig, batch: LineBatch) {
   // 重複詞：LINE 和電腦上最近 6 小時她說過的話
   const lineRepeats = repeatedPhrases(
     petLinesOf(merged),
-    `${(merged as any[]).filter((m) => m && m.role === 'user' && typeof m.content === 'string').slice(-4).map((m) => String(m.content)).join('\n')}\n${userText}`,
+    `${(merged as any[]).filter((m) => m && m.role === 'user' && typeof m.content === 'string').slice(-12).map((m) => String(m.content)).join('\n')}\n${userText}`,
     Date.now(),
     repeatIgnore()
   );
@@ -7186,6 +7252,7 @@ async function replyOnLine(cfg: LineConfig, batch: LineBatch) {
       const r = await generateChatWithTools(ai, contents, { systemInstruction: lineSystemInstruction, temperature: 0.9 }, lineModel, trackTools(chatToolRunner({ via: 'line', userText, recent: recentLine }), lineToolTrack));
       raw = r.fullText;
       checkClaims(extractKeywords(raw).cleanText, lineToolTrack, 'LINE');
+      checkPromise(extractKeywords(raw).cleanText, lineToolTrack, 'line', userText, recentLine);
       markStudiesTold(extractKeywords(raw).cleanText);
       lineToolCalls = r.calls;
     } else {
@@ -7224,7 +7291,7 @@ async function replyOnLine(cfg: LineConfig, batch: LineBatch) {
   const lineExtracted = extractKeywords(raw);
   const detectedKeywords = lineExtracted.detectedKeywords;
   const lineFinalBudget = lineToolCalls.length ? widen(lineBudget) : lineBudget;
-  const lineLimited = limitReply(lineExtracted.cleanText, lineFinalBudget);
+  const lineLimited = limitReply(stripToolNames(lineExtracted.cleanText), lineFinalBudget); // 11/30：LINE 不是串流，可以把工具名稱拿掉
   const cleanText = lineLimited.text.trim() || lineExtracted.cleanText;
   if (lineLimited.cut) console.log(`[長度] (LINE) 切掉了超過的部分（${lineFinalBudget.why}）`);
   const emotion = extractEmotion(raw);
@@ -7458,7 +7525,7 @@ async function startServer() {
   const HOST = process.env.HOST || '127.0.0.1';
   app.listen(PORT, HOST, () => {
     console.log(`[Gemini Desktop Pet Server] Running on http://${HOST}:${PORT}`);
-    console.log(vertexOn() ? `[Vertex] 走 Vertex AI（專案 ${process.env.VERTEX_PROJECT}、${process.env.VERTEX_LOCATION || 'global'}），費用從 Google Cloud 扣；工坊仍走 AI Studio` : '[Vertex] 沒設定，全部走 AI Studio');
+    console.log(vertexOn() ? `[Vertex] 走 Vertex AI（專案 ${process.env.VERTEX_PROJECT}、${process.env.VERTEX_LOCATION || 'global'}），費用從 Google Cloud 扣；工坊仍走 AI Studio${trialState().active ? `｜試用到 ${trialState().until}（還有 ${trialState().daysLeft} 天），上限放寬：全天 NT$${process.env.TRIAL_DAILY_TOTAL_BUDGET_TWD || 60}、背景 NT$${process.env.TRIAL_DAILY_BUDGET_TWD || 30}，不設每月上限` : ''}` : process.env.VERTEX_API_KEY ? '[Vertex] 試用已到期（或關掉了），全部走 AI Studio、回到平常的上限' : '[Vertex] 沒設定，全部走 AI Studio');
   });
 
   startLineIntegration();

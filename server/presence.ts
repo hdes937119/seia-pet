@@ -479,7 +479,7 @@ export function createPresence(dataDir: string, deps: PresenceDeps) {
         ? `【你現在在哪】你在河木鎮${where === 'lodging' ? '的舊港區官邸' : '上班'}，透過通訊終端（LINE）跟主人聊天。可以順口講一下你現在在做什麼。\n${describeMaster(now)}`
         : '【你現在在哪】你還在河木鎮上班，是透過通訊終端跟電腦前的主人說話。';
     }
-    if (channel === 'line') return `【你現在在哪】你在泰拉的家，用 LINE 跟主人聊。\n${describeMaster(now)}`;
+    if (channel === 'line') return `【你現在在哪】你在泰拉的家，用 LINE 跟主人聊（主人在描述你們一起做的事時，照他的情境走）。\n${describeMaster(now)}`;
     return '';
   }
 

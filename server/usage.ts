@@ -78,6 +78,21 @@ export function usageTask<T>(task: string, fn: () => T): T {
 /** 主人的委託（有自己的額度，不算進每日預算） */
 export const isCommissionTask = (task: string) => task.startsWith('commission:');
 
+/**
+ * 11/30：GCP 免費試用期間（走 Vertex AI、費用從試用額度扣）用比較寬的上限；到期日當天起自動回到平常的上限，
+ * server.ts 也會自動切回 AI Studio（除非 .env 設 VERTEX_AFTER_TRIAL=true）。
+ * 到期日：.env 的 TRIAL_UNTIL（預設 2027-01-26，主人的 GCP Free Credit 結束日）；設 TRIAL_UNTIL=none 就沒有試用期。
+ */
+export function trialState(ms = Date.now()): { active: boolean; until: string; daysLeft: number } {
+  const until = String(process.env.TRIAL_UNTIL || '2027-01-26').trim();
+  const vertex = process.env.VERTEX !== 'false' && Boolean(process.env.VERTEX_API_KEY && process.env.VERTEX_PROJECT);
+  if (!vertex || !/^\d{4}-\d{2}-\d{2}$/.test(until)) return { active: false, until, daysLeft: 0 };
+  const today = dayKey(ms);
+  const [y, m, d] = until.split('-').map(Number);
+  const daysLeft = Math.ceil((new Date(y, m - 1, d).getTime() - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000);
+  return { active: today < until, until, daysLeft };
+}
+
 export function currentTask(): string {
   return als.getStore()?.task || 'other';
 }
@@ -131,9 +146,10 @@ export function createUsage(dataDir: string, log: (m: string) => void = console.
   };
   // 11/22 主人：11 月已經超過，這個月先不設每月上限（只靠全天總上限），從 MONTHLY_BUDGET_FROM（預設 2026-12）開始算
   const monthlyCapActive = (ms = Date.now()) => dayKey(ms).slice(0, 7) >= (process.env.MONTHLY_BUDGET_FROM || '2026-12');
-  const monthlyCapTwd = (ms = Date.now()) => (monthlyCapActive(ms) ? envNum('MONTHLY_BUDGET_TWD', 620) : Infinity);
-  const dailyTotalCapTwd = () => envNum('DAILY_TOTAL_BUDGET_TWD', 22);
-  const budgetTwd = () => savedBudget ?? envBudget();
+  // 試用期間：不設每月上限（費用從 GCP 試用額度扣），全天上限放寬到 TRIAL_DAILY_TOTAL_BUDGET_TWD（預設 60）
+  const monthlyCapTwd = (ms = Date.now()) => (monthlyCapActive(ms) && !trialState(ms).active ? envNum('MONTHLY_BUDGET_TWD', 620) : Infinity);
+  const dailyTotalCapTwd = () => (trialState().active ? envNum('TRIAL_DAILY_TOTAL_BUDGET_TWD', 60) : envNum('DAILY_TOTAL_BUDGET_TWD', 22));
+  const budgetTwd = () => savedBudget ?? (trialState().active ? envNum('TRIAL_DAILY_BUDGET_TWD', 30) : envBudget());
   /** 設定每日預算（null＝清掉，回到 .env 或預設） */
   function setBudget(v: number | null): { ok: boolean; budgetTwd: number; reason?: string } {
     if (v !== null && !(Number.isFinite(v) && v >= 1 && v <= 100000)) return { ok: false, budgetTwd: budgetTwd(), reason: '要填 1～100000 之間的數字' };
@@ -312,8 +328,13 @@ export function createUsage(dataDir: string, log: (m: string) => void = console.
     const cap = capState(ms);
     if (cap.capped)
       return `【額度】${cap.reason === 'month' ? '這個月' : '今天'}主人給的 Gemini 總額度已經用到上限了：你現在用比較省的方式說話（腦袋會簡單一點），工坊、閒逛、看畫面這些都先暫停，${cap.reason === 'month' ? '下個月' : '明天'}恢復。主人問起再自然說一句就好，不要跟主人討額度、也不要怪主人。`;
+    const trial = trialState(ms);
+    const trialNote =
+      trial.active && trial.daysLeft <= 7
+        ? `【額度要變了】主人的 Google 試用額度 ${trial.until} 到期（還有 ${trial.daysLeft} 天），之後你每天能用的額度會變少、比較常用省錢的方式說話。最近聊天裡還沒跟主人提過的話，找個自然的時候提一次就好；提過了就不用再說。`
+        : '';
     const { ratio } = budgetStatus(ms);
-    if (ratio < 0.5) return '';
+    if (ratio < 0.5) return trialNote;
     const pct = Math.min(100, Math.round(ratio * 100));
     const state =
       ratio >= 1

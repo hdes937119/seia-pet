@@ -68,6 +68,7 @@ const FORCE_RULES: Array<{ re: RegExp; block: string }> = [
   { re: /額度|預算|花了多少|token/i, block: '額度' },
   { re: /委託/, block: '委託' },
   { re: /gemini|問過|之前問|上次問|以前問/i, block: '問過Gemini' },
+  { re: /gemini/i, block: 'Gemini網頁' },
   { re: /提案|安裝|下載|瀏覽器|路徑|檔案在哪|放在哪|存在哪|哪個資料夾/, block: '提案' },
   { re: /研究|筆記本|實驗/, block: '研究' },
   { re: /河木鎮|鎮上|老鐵|米拉|小卡|凱恩|朔|嚕嚕|船長|觀測站|星港|食堂/, block: '河木鎮' },

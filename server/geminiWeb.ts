@@ -74,8 +74,10 @@ export function createGeminiWebStore(dataDir: string) {
 export type GeminiWebStore = ReturnType<typeof createGeminiWebStore>;
 
 /** 給聊天提示詞：主人最近在 Gemini 網頁版問了什麼（背景資料） */
-export function describeGeminiWeb(store: GeminiWebStore): string {
-  const list = store.recent();
+export function describeGeminiWeb(store: GeminiWebStore, asked = false): string {
+  // 11/30：主人提到 Gemini 時，看最近 3 天、最多 5 題（平常只看 6 小時內的）
+  const list = asked ? store.recent(3 * 24 * 60 * 60 * 1000, 5) : store.recent();
+  if (!list.length && asked) return '【主人最近在 Gemini 網頁版問的事】最近 3 天沒有收到（瀏覽器腳本有裝、桌寵開著時問的才會傳來）。';
   if (!list.length) return '';
   const fmt = (ms: number) => {
     const d = new Date(ms);
