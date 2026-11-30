@@ -46,7 +46,7 @@ import { createWorkshop, type Work } from './server/workshop';
 import { createSelfAccess, type SelfEdit } from './server/selfAccess';
 import { createFolders } from './server/folders';
 import { createThreads, type ChatLine } from './server/threads';
-import { createBusy } from './server/busy';
+import { createBusy, routineDay, planTime } from './server/busy';
 import { createRecall, cleanSeqs } from './server/recall';
 import { createCoreMemory, coreDayKey, dayStart, CORE_MAX_PER } from './server/coreMemory';
 import { createVoicePool } from './server/voicePool';
@@ -430,6 +430,8 @@ const needs = createNeeds(DATA_DIR, {
   log: (msg) => console.log(msg),
 });
 let lastDesktopChatAt = Date.now();
+/** 主人最後一次在 LINE 傳訊息（作息：在 LINE 聊天也算正在聊） */
+let lastLineChatAt = 0;
 
 /** 主動說話的統一閘門（見 server/proactive.ts） */
 const proactive = createProactive(DATA_DIR, {
@@ -445,14 +447,15 @@ const proactive = createProactive(DATA_DIR, {
 });
 
 // 她在忙：主人下班在家時，偶爾去洗澡、買宵夜、晾衣服…（見 server/busy.ts）
-const busy = createBusy(DATA_DIR, {
-  masterOffWork: (now) => {
+function masterOffWork(now: number) {
     if (!worldEnabled()) return false;
     const p = presence.snapshot() as any;
     // 11/8 修正：p.night 是「主人晚上最後一次在電腦前」的紀錄（給隔天起床用），第一次熬夜之後就一直有值，
     // 之前拿來判斷害她從來沒自己去忙過；值夜要看 nightShift 還沒回來（back=false）
     return !isWorkTime(world.snapshot().schedule, now) && !presence.isAsleep(now) && !(p.nightShift && !p.nightShift.back);
-  },
+}
+const busy = createBusy(DATA_DIR, {
+  masterOffWork,
   lastChatAt: () => lastDesktopChatAt,
   log: (msg) => console.log(msg),
 });
@@ -1565,6 +1568,8 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       return finish('哈…請確認環境中已設定 GEMINI_API_KEY，本喵才能啟動真正的視覺與對話神經元喵！');
     }
 
+    // 11/30：她說了要去、還沒出發，主人又說話了 → 先不走（要不要照走她自己決定）
+    busy.cancelPending();
     // 她在忙（洗澡、出門…）：不呼叫模型，訊息先記著，她回來會一次回覆
     if (busy.isBusy()) {
       const lastUser = [...(Array.isArray(messages) ? messages : [])].reverse().find((m: any) => m?.role === 'user');
@@ -1804,6 +1809,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     recall.append('pet', cleanText, 'desktop');
     checkClaims(cleanText, deskToolTrack, '桌面');
     checkPromise(cleanText, deskToolTrack, 'desktop', String(lastUserText), allMsgs.slice(-8).map((m: any) => `${m.role === 'user' ? '主人' : '西雅'}：${cleanReply(String(m.content || '')).replace(/\s+/g, ' ').slice(0, 200)}`).join('\n'));
+    checkLeave(cleanText, deskToolTrack, 'desktop', allMsgs.slice(-8).map((m: any) => `${m.role === 'user' ? '主人' : '西雅'}：${cleanReply(String(m.content || '')).replace(/\s+/g, ' ').slice(0, 200)}`).join('\n'));
     markStudiesTold(cleanText);
     // 她真的有在回覆裡關心那件事，才記成「問過了」
     eventMemory.markAskedIfMentioned(events.dueIds, cleanText);
@@ -2357,7 +2363,7 @@ async function busyReturn(fin: NonNullable<ReturnType<typeof busy.finishIfDue>>)
   let text = BUSY_BACK_LINES[Math.floor(Math.random() * BUSY_BACK_LINES.length)].replace('{label}', activity.label);
   let emotion = 'happy';
   const ai = getAiClient();
-  if (missed.length && ai) {
+  if (ai && !usage.capState().capped) {
     try {
       const persona = describePersonality(lineStore.desktopContext().personality || DEFAULT_PERSONALITY);
       const { response } = await usageTask('busy', () =>
@@ -2369,9 +2375,13 @@ async function busyReturn(fin: NonNullable<ReturnType<typeof busy.finishIfDue>>)
               parts: [
                 {
                   text: `你是桌寵貓娘「西雅」。${persona.traits}
-你剛剛去${activity.label}（${Math.round((Date.now() - activity.startAt) / 60000)} 分鐘），現在回來了，看到主人在你不在的時候傳了這些訊息（舊→新）：
-${missed.map((m) => `- ${m.text}`).join('\n')}
-用你平常 LINE 聊天的口吻回主人：先自然地說你回來了（可以提一句剛剛${activity.label}的小細節），再回應主人的訊息。40～100 字，一則就好，不要用 Markdown。
+你剛剛去${activity.label}（${Math.round((Date.now() - activity.startAt) / 60000)} 分鐘），現在回來了。
+${activity.context ? `【出發前的對話】\n${activity.context}\n` : ''}${activity.leaveText ? `你出發時說：「${activity.leaveText}」\n` : ''}${
+                    missed.length
+                      ? `主人在你不在的時候傳了這些訊息（舊→新）：\n${missed.map((m) => `- ${m.text}`).join('\n')}\n用你平常 LINE 聊天的口吻回主人：先自然地說你回來了（可以提一句剛剛${activity.label}的小細節），再回應主人的訊息。40～100 字，一則就好，不要用 Markdown。`
+                      : `主人在你不在的時候沒有傳訊息。用一句話自然地說你回來了，可以提一個剛剛${activity.label}的小細節。15～50 字，不要用 Markdown。`
+                  }
+要跟出發前說的話接得上：答應要帶的東西、說要做的事，回來就照那樣講（買了什麼、做好了沒）；沒提過的大事不要編。
 最後加上情緒標記 <!--EMOTION:happy|sad|angry|proud|confused|loving|hungry-->。`,
                 },
               ],
@@ -2389,6 +2399,8 @@ ${missed.map((m) => `- ${m.text}`).join('\n')}
       console.warn('[忙碌] 回來的回覆失敗：', err?.status || err?.message);
     }
   }
+  busy.setLastNote(text);
+  recall.append('pet', text, 'desktop');
   pushEvent('busy', busy.snapshot());
   if (eventClients.size) pushEvent('pet-says', { text, emotion });
   // 在 LINE 上找過她 → 也在 LINE 回一次（會用到推播額度）
@@ -2401,10 +2413,171 @@ ${missed.map((m) => `- ${m.text}`).join('\n')}
   }
 }
 
+// ── 11/30 第 65 項：說要去就真的去（step_away）＋她自己排的作息 ──
+const STEP_AWAY_DELAY_MS = 25_000;
+let departTimer: ReturnType<typeof setTimeout> | null = null;
+/** 回覆送出、語音唸完之後才真的出發 */
+function scheduleDeparture(delayMs: number) {
+  if (departTimer) clearTimeout(departTimer);
+  departTimer = setTimeout(() => {
+    departTimer = null;
+    departNow();
+  }, delayMs + 500);
+}
+function departNow(now = Date.now()) {
+  const r = busy.commitPending(now);
+  if (r) pushEvent('busy', busy.snapshot());
+}
+
+/** 她說「我去洗澡囉」這類「現在就要走」的話（問句、晚點、昨天的不算——交給判斷） */
+const LEAVE_RE =
+  /(我|本喵|人家)(就|先|現在|這就|馬上|要|得|該|準備|也)*(去|出門)(洗|泡|沖|買|晾|收|吹|倒|煮|接|講|寫|拿|丟|餵|散步|便利商店|超商|全家|7-?11|廁所)|(洗澡|泡澡|買宵夜|晾衣服|吹頭髮|收衣服)去(了|囉|啦|喵|～|!|！)|(我|本喵)(先)?(離開|閃|走開)一下/;
+let lastLeaveJudgeAt = 0;
+/** 回覆送出後：用了 step_away → 補上她說了什麼；說了要走卻沒用 → 判斷一次，是真的就讓她去 */
+function checkLeave(reply: string, track: Array<{ name: string; ok: boolean }>, via: 'desktop' | 'line', recent: string) {
+  if (track.some((t) => t.name === 'step_away')) {
+    busy.notePendingReply(reply);
+    return;
+  }
+  if (busy.isBusy() || busy.hasPending()) return;
+  const m = String(reply || '').match(LEAVE_RE);
+  if (!m) return;
+  if (usage.capState().capped || Date.now() - lastLeaveJudgeAt < 60_000) return;
+  lastLeaveJudgeAt = Date.now();
+  void judgeLeave(reply, via, recent);
+}
+async function judgeLeave(reply: string, via: 'desktop' | 'line', recent: string) {
+  const ai = getAiClient();
+  if (!ai) return;
+  try {
+    const { response } = await usageTask('busy', () =>
+      generateSmartContent(
+        ai,
+        [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `【最近的對話】\n${recent}\n\n西雅（桌寵貓娘）剛剛回主人：「${cleanReply(reply).slice(0, 300)}」
+問題：她這句是不是表示自己「現在、馬上」要離開一陣子去做某件事？
+算「否」的：問句、邀請或建議主人去、說等等／晚點／明天才去、講過去的事、開玩笑或假設、只是去查資料。
+只回 JSON：{"leaving":true或false,"activity":"bath|snack-run|laundry|phone|report|hair|custom","label":"做什麼（中文，例如 煮泡麵）","minutes":大概幾分鐘}`,
+              },
+            ],
+          },
+        ],
+        { temperature: 0 },
+        lineStore.desktopContext().preferredModel
+      )
+    );
+    const j = String(response.text || '').match(/\{[\s\S]*\}/);
+    if (!j) return;
+    const v = JSON.parse(j[0]);
+    if (!v?.leaving) {
+      console.log(`[說要去] 判斷不是現在要走：「${reply.slice(0, 40)}」`);
+      return;
+    }
+    if (busy.isBusy() || busy.hasPending()) return;
+    const r = busy.plan({ activity: String(v.activity || ''), label: String(v.label || ''), minutes: Number(v.minutes) || undefined, via, context: recent, leaveText: reply }, 15_000);
+    if (!r.ok) {
+      console.log(`[說要去] 她說要去，但沒出發：${r.reason}`);
+      return;
+    }
+    console.log(`[說要去] 她說了要去但沒用工具 → 補上：${r.label}（${r.minutes} 分鐘）`);
+    scheduleDeparture(15_000);
+  } catch (err: any) {
+    console.warn('[說要去] 判斷失敗：', err?.status || err?.message);
+  }
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const hmOf = (ms: number) => {
+  const d = new Date(ms);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
+let planningRoutine = false;
+/** 每晚她自己排一次「今晚要做的事」（半自動：該做的事由程式算，時間和要不要多做什麼由她決定） */
+async function makeRoutinePlan(now: number) {
+  const day = routineDay(now);
+  const status = busy.routineStatus(now);
+  const due = status.filter((x) => x.due);
+  let items: any[] = [];
+  const ai = getAiClient();
+  if (ai && !usage.capState().capped) {
+    try {
+      const persona = describePersonality(lineStore.desktopContext().personality || DEFAULT_PERSONALITY);
+      const prompt = `你是桌寵貓娘「西雅」，住在河木鎮。${persona.traits}
+現在是 ${hmOf(now)}。幫自己排今晚（到凌晨 02:00 前）要做的生活小事——這是你自己的作息，照你的個性排。
+你的紀錄：
+${status.map((x) => `- ${x.label}（${x.id}）：${x.last ? (x.days === 0 ? '今天做過了' : `上次是 ${x.days} 天前`) : '最近沒紀錄'}；習慣是${x.note}；適合 ${x.hours[0]}:00～${x.hours[1] % 24}:00${x.due ? '；→ 今天該做了' : ''}`).join('\n')}
+也可以隨意加：snack-run（出門買宵夜，21:00 後）、phone（跟鎮上的人講電話）、hair（洗完澡吹頭髮，排在洗澡後 30 分鐘左右）。
+規則：標「該做了」的一定要排；今天做過的不要再排；時間在 ${hmOf(now + 15 * 60_000)} 之後、02:00 之前，彼此至少隔 40 分鐘（吹頭髮例外）；總共 1～4 件。
+只回 JSON 陣列，例如 [{"activity":"bath","at":"22:10","minutes":25}]。`;
+      const { response } = await usageTask('busy-plan', () =>
+        generateSmartContent(ai, [{ role: 'user', parts: [{ text: prompt }] }], { temperature: 0.8 }, lineStore.desktopContext().preferredModel)
+      );
+      const m = String(response.text || '').match(/\[[\s\S]*\]/);
+      if (m) items = JSON.parse(m[0]);
+    } catch (err: any) {
+      console.warn('[作息] 排今晚的打算失敗，用預設的：', err?.status || err?.message);
+    }
+  }
+  const ok = (Array.isArray(items) ? items : []).filter((i) => i && typeof i.activity === 'string' && planTime(day, String(i.at)) > now);
+  // 該做的沒排到 → 補上（21:00 以後、隨機一點）
+  let base = Math.max(now + 20 * 60_000, planTime(day, '21:00'));
+  for (const x of due) {
+    if (ok.some((i) => i.activity === x.id)) continue;
+    const t = base + Math.floor(Math.random() * 40) * 60_000;
+    ok.push({ activity: x.id, at: hmOf(t) });
+    base = t + 50 * 60_000;
+  }
+  busy.setPlan(ok, now);
+}
+
+/** 每分鐘：到了打算的時間 → 主人在聊天就提醒她自己開口；沒在聊就直接去；主人不在電腦前就當她做完了 */
+async function routineTick(now: number) {
+  if (!worldEnabled()) return;
+  const h = new Date(now).getHours();
+  if (!busy.hasPlanFor(now)) {
+    if ((h >= 17 || h < 1) && !planningRoutine) {
+      planningRoutine = true;
+      try {
+        await makeRoutinePlan(now);
+      } finally {
+        planningRoutine = false;
+      }
+    }
+    return;
+  }
+  if (busy.isBusy(now) || busy.hasPending()) return;
+  const item = busy.duePlanItem(now);
+  if (!item) return;
+  const late = now - planTime(routineDay(now), item.at);
+  if (!masterOffWork(now) || eventClients.size === 0) {
+    // 主人在上班、睡了、或桌寵沒開：過了半小時就當她自己做完了
+    if (late > 30 * 60_000) busy.doneOffscreen(item, now);
+    return;
+  }
+  if (now - Math.max(lastDesktopChatAt, lastLineChatAt) < 3 * 60_000) {
+    // 正在聊天：不硬拉她走，提示詞會提醒她找空檔自己說
+    if (item.status === 'todo') {
+      busy.markPlan(item, 'nudged');
+      console.log(`[作息] 到了打算${item.label}的時間，主人在聊天 → 提醒她自己找空檔說`);
+    }
+    return;
+  }
+  const r = busy.start({ activity: item.activity, minutes: item.minutes, self: true }, now);
+  if (!r) return;
+  pushEvent('busy', busy.snapshot());
+  pushEvent('pet-says', { text: r.line, emotion: 'happy' });
+}
+
 let lastBusyRoll = 0;
 async function busyTick(now = Date.now()) {
   const fin = busy.finishIfDue(now);
   if (fin) return busyReturn(fin);
+  departNow(now);
+  await routineTick(now);
   if (now - lastBusyRoll < 15 * 60 * 1000 || eventClients.size === 0) return;
   lastBusyRoll = now;
   if (!busy.shouldAutoStart(now)) return;
@@ -4048,6 +4221,22 @@ RESULT.md 的摘要要直接回答主人的問題，並寫清楚：它是什麼�
         const out = await toolbox.run(String(a.tool || ''), ctx.via === 'line' ? 'LINE 聊天' : '聊天');
         if (a.note) toolbox.setNote(String(a.tool || ''), String(a.note));
         return `${out}\n（只挑主人要的重點講，不要整段照貼。）`;
+      }
+      case 'step_away': {
+        const r = busy.plan(
+          {
+            activity: String(a.activity || ''),
+            label: String(a.label || ''),
+            awayNote: String(a.away_note || ''),
+            minutes: Number(a.minutes) || undefined,
+            via: ctx.via,
+            context: `${ctx.recent}\n主人：${ut.slice(0, 200)}`,
+          },
+          STEP_AWAY_DELAY_MS
+        );
+        if (!r.ok) return `沒有出發：${r.reason}。照實跟主人說，不要說你已經去了。`;
+        scheduleDeparture(STEP_AWAY_DELAY_MS);
+        return `好，回覆送出後大約 ${Math.round(STEP_AWAY_DELAY_MS / 1000)} 秒你就會去${r.label}（約 ${r.minutes} 分鐘）。現在用你的口吻跟主人說一聲你要去了、大概多久回來。`;
       }
       case 'set_reminder': {
         const r = widgets.addChatReminder({ text: a.text, clock: a.clock, inMinutes: a.inMinutes, repeat: a.repeat });
@@ -7123,6 +7312,8 @@ async function replyOnLine(cfg: LineConfig, batch: LineBatch) {
   threads.masterSpoke();
   lastMasterChannel = 'line';
   presence.noteMasterText(userText);
+  lastLineChatAt = Date.now();
+  busy.cancelPending(); // 她正要出發 → 先不走
   // 她在忙：先不回（訊息記著，回來會在 LINE 上回你）
   if (busy.isBusy()) {
     busy.noteMissed(`（LINE）${userText}`);
@@ -7253,6 +7444,7 @@ async function replyOnLine(cfg: LineConfig, batch: LineBatch) {
       raw = r.fullText;
       checkClaims(extractKeywords(raw).cleanText, lineToolTrack, 'LINE');
       checkPromise(extractKeywords(raw).cleanText, lineToolTrack, 'line', userText, recentLine);
+      checkLeave(extractKeywords(raw).cleanText, lineToolTrack, 'line', recentLine);
       markStudiesTold(extractKeywords(raw).cleanText);
       lineToolCalls = r.calls;
     } else {
