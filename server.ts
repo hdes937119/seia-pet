@@ -636,17 +636,69 @@ app.use((req, _res, next) => {
   next();
 });
 
+/**
+ * 11/30：有設 VERTEX_API_KEY＋VERTEX_PROJECT 就走 Vertex AI（Google Cloud 的 Agent Platform，global 端點），
+ * 這樣費用會從 Google Cloud 的抵免額（例如 GCP Free Credit）扣，而不是 AI Studio 的預付額度。
+ * 只給金鑰會被送到地區端點（Hydrogen 不在那裡、回 404），所以一定要帶專案＋location。
+ * Vertex 回 401／403／404（權限、這個模型 Vertex 上沒有）時，這一次自動改用 AI Studio 的金鑰再送。
+ * .env 設 VERTEX=false 可以整個關掉（回到只用 AI Studio）。工坊（dsh）仍然走 AI Studio。
+ */
+const vertexOn = () => process.env.VERTEX !== 'false' && Boolean(process.env.VERTEX_API_KEY && process.env.VERTEX_PROJECT);
+const vertexFallbackWarned = new Set<string>();
 function getAiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-  const client = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  const studio = apiKey
+    ? new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      })
+    : null;
+  let client: GoogleGenAI | null = studio;
+  if (vertexOn()) {
+    const vertex = new GoogleGenAI({
+      vertexai: true,
+      apiKey: process.env.VERTEX_API_KEY,
+      project: process.env.VERTEX_PROJECT,
+      location: process.env.VERTEX_LOCATION || 'global',
+    });
+    if (studio) {
+      // Vertex 這邊權限或模型有問題時，改用 AI Studio 再送一次（每個模型只在日誌提醒一次）
+      const vm: any = vertex.models;
+      const sm: any = studio.models;
+      const vGen = vm.generateContent.bind(vm);
+      const vStream = vm.generateContentStream.bind(vm);
+      const fallback = (err: any, model: string) => {
+        if (![401, 403, 404].includes(Number(err?.status))) return false;
+        if (!vertexFallbackWarned.has(model)) {
+          vertexFallbackWarned.add(model);
+          console.warn(`[Vertex] ${model} 回 ${err.status}，這個模型改用 AI Studio（${String(err?.message || '').slice(0, 120)}）`);
+        }
+        return true;
+      };
+      vm.generateContent = async (req: any) => {
+        try {
+          return await vGen(req);
+        } catch (err: any) {
+          if (fallback(err, String(req?.model))) return sm.generateContent(req);
+          throw err;
+        }
+      };
+      vm.generateContentStream = async (req: any) => {
+        try {
+          return await vStream(req);
+        } catch (err: any) {
+          if (fallback(err, String(req?.model))) return sm.generateContentStream(req);
+          throw err;
+        }
+      };
+    }
+    client = vertex;
+  }
+  if (!client) return null;
   // 11/15 人格包：送出去之前把標準詞（西雅、主人、本喵…）換成這隻桌寵的說法；西雅自己的人格包什麼都不換
   if (!isCanon()) {
     const m: any = client.models;
@@ -7406,6 +7458,7 @@ async function startServer() {
   const HOST = process.env.HOST || '127.0.0.1';
   app.listen(PORT, HOST, () => {
     console.log(`[Gemini Desktop Pet Server] Running on http://${HOST}:${PORT}`);
+    console.log(vertexOn() ? `[Vertex] 走 Vertex AI（專案 ${process.env.VERTEX_PROJECT}、${process.env.VERTEX_LOCATION || 'global'}），費用從 Google Cloud 扣；工坊仍走 AI Studio` : '[Vertex] 沒設定，全部走 AI Studio');
   });
 
   startLineIntegration();
