@@ -37,8 +37,18 @@ function readKeyFromStdin(ms = 3000) {
     process.stdin.on('error', done);
   });
 }
-const REAL_KEY = process.env.SEIA_KEY_STDIN === '1' ? String(await readKeyFromStdin()).trim() : String(process.env.SEIA_REAL_KEY || '').trim();
+const KEY_LINE = process.env.SEIA_KEY_STDIN === '1' ? String(await readKeyFromStdin()).trim() : String(process.env.SEIA_REAL_KEY || '').trim();
 delete process.env.SEIA_REAL_KEY;
+// 12/1：Vertex 模式。桌寵在 GCP 試用期內送來「vertex|專案|location|Vertex金鑰|AI Studio金鑰」，
+// OpenAI 相容的請求改送 Vertex（…/endpoints/openapi/…，x-goog-api-key），模型名前面加 google/；
+// Vertex 回 401／403／404 時這一次改走 AI Studio。只有一把金鑰＝跟以前一樣走 AI Studio。
+const VX = (() => {
+  const p = KEY_LINE.split('|');
+  if (p[0] !== 'vertex' || p.length < 5 || !p[1] || !p[3]) return null;
+  return { base: `${process.env.SEIA_VERTEX_HOST || 'https://aiplatform.googleapis.com'}/v1/projects/${p[1]}/locations/${p[2] || 'global'}/endpoints/openapi`, key: p[3], studio: p[4] || '' };
+})();
+const REAL_KEY = VX ? VX.studio : KEY_LINE;
+let vxFallbackWarned = false;
 const ALLOWED_MODELS = String(process.env.SEIA_ALLOWED_MODELS || '')
   .split(',')
   .map((m) => m.trim().replace(/^models\//, ''))
@@ -57,7 +67,7 @@ const sigs = new Map(); // tool_call id → extra_content
 // 用量：把每次回應的 usage 加總，寫到 SEIA_USAGE_FILE（桌寵用來記帳、算預算）
 import fs from 'node:fs';
 const USAGE_FILE = process.env.SEIA_USAGE_FILE || '';
-const total = { calls: 0, prompt: 0, cached: 0, output: 0, counted: 0, model: '', capped: false, keyMode: REAL_KEY ? 'proxy' : 'passthrough' };
+const total = { calls: 0, prompt: 0, cached: 0, output: 0, counted: 0, model: '', capped: false, keyMode: VX ? 'proxy' : REAL_KEY ? 'proxy' : 'passthrough', upstream: VX ? 'vertex' : 'studio', fallback: 0 };
 /** 算進額度的量：沒快取的 prompt 全算、快取的打折、output 全算 */
 const counted = () => Math.round(Math.max(0, total.prompt - total.cached) + total.cached * CACHE_WEIGHT + total.output);
 function addUsage(u, model) {
@@ -67,7 +77,7 @@ function addUsage(u, model) {
   total.cached += Number(u.prompt_tokens_details?.cached_tokens) || 0;
   total.output += (Number(u.completion_tokens) || 0);
   total.counted = counted();
-  if (model) total.model = model;
+  if (model) total.model = String(model).replace(/^google\//, '');
   if (USAGE_FILE) try { fs.writeFileSync(USAGE_FILE, JSON.stringify(total)); } catch {}
 }
 
@@ -148,7 +158,33 @@ http
         headers['authorization'] = `Bearer ${REAL_KEY}`;
         url = url.replace(/([?&])key=[^&]*&?/, '$1').replace(/[?&]$/, '');
       }
-      const up = await fetch(UPSTREAM + url, { method: req.method, headers, body: raw.length ? raw : undefined });
+      const send = () => fetch(UPSTREAM + url, { method: req.method, headers, body: raw.length ? raw : undefined });
+      let up;
+      const m = VX && String(req.url).match(/^\/v1(?:beta)?\/openai\/([^?]*)/);
+      if (m) {
+        // Vertex：模型名加 google/，金鑰放 x-goog-api-key
+        let vraw = raw;
+        if (raw.length) {
+          try {
+            const b = JSON.parse(raw.toString('utf8'));
+            if (b && typeof b.model === 'string' && !b.model.includes('/')) b.model = `google/${b.model.replace(/^models\//, '')}`;
+            vraw = Buffer.from(JSON.stringify(b));
+          } catch {}
+        }
+        const vh = { ...headers };
+        delete vh['authorization'];
+        vh['x-goog-api-key'] = VX.key;
+        up = await fetch(`${VX.base}/${m[1]}`, { method: req.method, headers: vh, body: vraw.length ? vraw : undefined });
+        if ([401, 403, 404].includes(up.status) && REAL_KEY) {
+          const why = (await up.text().catch(() => '')).slice(0, 160).replace(/\s+/g, ' ');
+          if (!vxFallbackWarned) {
+            vxFallbackWarned = true;
+            console.log(`[工坊轉接站] Vertex 回 ${up.status}，這次改走 AI Studio（${why}）`);
+          }
+          total.fallback++;
+          up = await send();
+        }
+      } else up = await send();
       const outHeaders = {};
       up.headers.forEach((v, k) => {
         if (!['content-length', 'content-encoding', 'transfer-encoding', 'connection'].includes(k)) outHeaders[k] = v;
@@ -195,6 +231,6 @@ http
     }
   })
   .listen(PORT, '127.0.0.1', () => {
-    console.log(`[工坊轉接站] http://127.0.0.1:${PORT}（金鑰：${REAL_KEY ? '轉接站代填' : '照 dsh 傳來的'}；模型：${ALLOWED_MODELS.join(',') || '不限'}；上限：${MAX_TOKENS || '不限'} tokens，快取算 ${CACHE_WEIGHT}）`);
+    console.log(`[工坊轉接站] http://127.0.0.1:${PORT}（走 ${VX ? 'Vertex' : 'AI Studio'}；金鑰：${VX || REAL_KEY ? '轉接站代填' : '照 dsh 傳來的'}；模型：${ALLOWED_MODELS.join(',') || '不限'}；上限：${MAX_TOKENS || '不限'} tokens，快取算 ${CACHE_WEIGHT}）`);
     if (USAGE_FILE) try { fs.writeFileSync(USAGE_FILE, JSON.stringify(total)); } catch {}
   });

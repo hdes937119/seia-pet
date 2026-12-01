@@ -234,7 +234,7 @@ const workshop = createWorkshop(DATA_DIR, {
   proxyFile: path.resolve(__dirname, 'scripts', 'workshop', 'gemini-proxy.mjs'),
   model: WORKSHOP_MODEL,
   log: (msg) => console.log(msg),
-  apiKey: () => process.env.GEMINI_API_KEY || '',
+  apiKey: () => workshopKey(),
   folders,
 });
 
@@ -644,7 +644,7 @@ app.use((req, _res, next) => {
  * 這樣費用會從 Google Cloud 的抵免額（例如 GCP Free Credit）扣，而不是 AI Studio 的預付額度。
  * 只給金鑰會被送到地區端點（Hydrogen 不在那裡、回 404），所以一定要帶專案＋location。
  * Vertex 回 401／403／404（權限、這個模型 Vertex 上沒有）時，這一次自動改用 AI Studio 的金鑰再送。
- * .env 設 VERTEX=false 可以整個關掉（回到只用 AI Studio）。工坊（dsh）仍然走 AI Studio。
+ * .env 設 VERTEX=false 可以整個關掉（回到只用 AI Studio）。工坊（dsh）12/1 起也走 Vertex（轉接站轉送，見 workshopKey）。
  */
 // 試用到期（TRIAL_UNTIL，預設 2027-01-26）之後自動切回 AI Studio，避免試用結束後 Vertex 的費用直接記到帳單上；
 // 想繼續用 Vertex 就在 .env 設 VERTEX_AFTER_TRIAL=true
@@ -653,6 +653,13 @@ const vertexOn = () =>
   Boolean(process.env.VERTEX_API_KEY && process.env.VERTEX_PROJECT) &&
   (trialState().active || process.env.VERTEX_AFTER_TRIAL === 'true' || String(process.env.TRIAL_UNTIL || '').trim() === 'none');
 const vertexFallbackWarned = new Set<string>();
+// 工坊／委託的轉接站：試用期內（vertexOn）送「vertex|專案|location|Vertex金鑰|AI Studio金鑰」，轉接站改走 Vertex、失敗才退回 AI Studio。
+// .env 設 WORKSHOP_VERTEX=false 可以讓工坊單獨回到 AI Studio（12/1）。
+function workshopKey() {
+  const studio = String(process.env.GEMINI_API_KEY || '').trim();
+  if (!vertexOn() || process.env.WORKSHOP_VERTEX === 'false') return studio;
+  return ['vertex', process.env.VERTEX_PROJECT, process.env.VERTEX_LOCATION || 'global', String(process.env.VERTEX_API_KEY || '').trim(), studio].join('|');
+}
 function getAiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   const studio = apiKey
@@ -3861,7 +3868,7 @@ const commissions = createCommissions(DATA_DIR, {
   distro: process.env.WORKSHOP_DISTRO || 'seia-workshop',
   proxyFile: path.resolve(__dirname, 'scripts', 'workshop', 'gemini-proxy.mjs'),
   model: () => process.env.COMMISSION_MODEL || WORKSHOP_MODEL,
-  apiKey: () => process.env.GEMINI_API_KEY || '',
+  apiKey: () => workshopKey(),
   exclusive: (label, fn) => workshop.exclusive(label, fn),
   costToday: (id) => usage.taskCostTwd(`commission:${id}`),
   unavailable: () => (workshop.knownMissing() ? workshop.healthReason() || '工坊現在不能用' : ''),
@@ -7774,7 +7781,7 @@ async function startServer() {
   const HOST = process.env.HOST || '127.0.0.1';
   app.listen(PORT, HOST, () => {
     console.log(`[Gemini Desktop Pet Server] Running on http://${HOST}:${PORT}`);
-    console.log(vertexOn() ? `[Vertex] 走 Vertex AI（專案 ${process.env.VERTEX_PROJECT}、${process.env.VERTEX_LOCATION || 'global'}），費用從 Google Cloud 扣；工坊仍走 AI Studio${trialState().active ? `｜試用到 ${trialState().until}（還有 ${trialState().daysLeft} 天），上限放寬：全天 NT$${process.env.TRIAL_DAILY_TOTAL_BUDGET_TWD || 60}、背景 NT$${process.env.TRIAL_DAILY_BUDGET_TWD || 30}，不設每月上限` : ''}` : process.env.VERTEX_API_KEY ? '[Vertex] 試用已到期（或關掉了），全部走 AI Studio、回到平常的上限' : '[Vertex] 沒設定，全部走 AI Studio');
+    console.log(vertexOn() ? `[Vertex] 走 Vertex AI（專案 ${process.env.VERTEX_PROJECT}、${process.env.VERTEX_LOCATION || 'global'}），費用從 Google Cloud 扣；工坊${process.env.WORKSHOP_VERTEX === 'false' ? '仍走 AI Studio' : '也走 Vertex'}${trialState().active ? `｜試用到 ${trialState().until}（還有 ${trialState().daysLeft} 天），上限放寬：全天 NT$${process.env.TRIAL_DAILY_TOTAL_BUDGET_TWD || 60}、背景 NT$${process.env.TRIAL_DAILY_BUDGET_TWD || 30}，不設每月上限` : ''}` : process.env.VERTEX_API_KEY ? '[Vertex] 試用已到期（或關掉了），全部走 AI Studio、回到平常的上限' : '[Vertex] 沒設定，全部走 AI Studio');
   });
 
   startLineIntegration();
