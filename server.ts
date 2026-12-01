@@ -2360,6 +2360,12 @@ const BUSY_BACK_LINES = ['我回來了喵～', '呼～本喵回來啦！', '回�
 /** 回來：沒人找她就說一聲；有錯過的訊息就一次回覆（在 LINE 上找她的，也在 LINE 回） */
 async function busyReturn(fin: NonNullable<ReturnType<typeof busy.finishIfDue>>) {
   const { activity, missed } = fin;
+  // 12/1：她不在的時候桌寵被關掉、很久以後才結算 → 不另外說話，免得開機冒出時間錯亂的一句
+  if (Date.now() - activity.endAt > 60 * 60_000 && !missed.length) {
+    console.log(`[忙碌] ${activity.label}早就結束了（桌寵關著），靜靜收掉`);
+    pushEvent('busy', busy.snapshot());
+    return;
+  }
   let text = BUSY_BACK_LINES[Math.floor(Math.random() * BUSY_BACK_LINES.length)].replace('{label}', activity.label);
   let emotion = 'happy';
   const ai = getAiClient();
@@ -2375,7 +2381,7 @@ async function busyReturn(fin: NonNullable<ReturnType<typeof busy.finishIfDue>>)
               parts: [
                 {
                   text: `你是桌寵貓娘「西雅」。${persona.traits}
-你剛剛去${activity.label}（${Math.round((Date.now() - activity.startAt) / 60000)} 分鐘），現在回來了。
+你剛剛去${activity.label}（${Math.round((Math.min(Date.now(), activity.endAt) - activity.startAt) / 60000)} 分鐘），現在回來了。
 ${activity.context ? `【出發前的對話】\n${activity.context}\n` : ''}${activity.leaveText ? `你出發時說：「${activity.leaveText}」\n` : ''}${
                     missed.length
                       ? `主人在你不在的時候傳了這些訊息（舊→新）：\n${missed.map((m) => `- ${m.text}`).join('\n')}\n用你平常 LINE 聊天的口吻回主人：先自然地說你回來了（可以提一句剛剛${activity.label}的小細節），再回應主人的訊息。40～100 字，一則就好，不要用 Markdown。`
@@ -2495,6 +2501,49 @@ const hmOf = (ms: number) => {
   const d = new Date(ms);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 };
+/** 12/1：她是不是正在陪主人做事（散步、吃飯、看片…）。主人 45 分鐘內聊過才判斷，結果留 10 分鐘 */
+let togetherCache: { at: number; yes: boolean; what: string } | null = null;
+async function withMasterNow(now: number): Promise<{ yes: boolean; what: string }> {
+  if (now - Math.max(lastDesktopChatAt, lastLineChatAt) > 45 * 60_000) return { yes: false, what: '' };
+  if (togetherCache && now - togetherCache.at < 10 * 60_000) return togetherCache;
+  const recs = recall.recent(16).filter((x) => now - x.at < 90 * 60_000);
+  if (!recs.length) return { yes: false, what: '' };
+  const ai = getAiClient();
+  // 沒有額度可判斷：保守一點，當作還在陪（45 分鐘沒聊就會照常）
+  if (!ai || usage.capState().capped) return { yes: true, what: '聊天' };
+  let res = { yes: false, what: '' };
+  try {
+    const convo = recs.map((x) => `${x.role === 'user' ? '主人' : '西雅'}${x.ch === 'line' ? '（LINE）' : ''}：${cleanReply(x.text).replace(/\s+/g, ' ').slice(0, 160)}`).join('\n');
+    const { response } = await usageTask('busy', () =>
+      generateSmartContent(
+        ai,
+        [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `【最近的對話】（現在 ${hmOf(now)}）\n${convo}\n\n問題：照這段對話，西雅（桌寵貓娘）現在是不是正在跟主人一起做某件事、還沒結束（例如一起散步、出門、吃飯、看片、打遊戲、陪睡）？只是聊天不算；已經說結束、回到家、說晚安的也不算。\n只回 JSON：{"together":true或false,"what":"在做什麼（中文，2～6 字）"}`,
+              },
+            ],
+          },
+        ],
+        { temperature: 0 },
+        lineStore.desktopContext().preferredModel
+      )
+    );
+    const j = String(response.text || '').match(/\{[\s\S]*\}/);
+    if (j) {
+      const v = JSON.parse(j[0]);
+      res = { yes: !!v?.together, what: String(v?.what || '').slice(0, 20) };
+    }
+  } catch (err: any) {
+    console.warn('[作息] 判斷有沒有在陪主人失敗：', err?.status || err?.message);
+    res = { yes: true, what: '聊天' };
+  }
+  togetherCache = { at: now, ...res };
+  return res;
+}
+
 let planningRoutine = false;
 /** 每晚她自己排一次「今晚要做的事」（半自動：該做的事由程式算，時間和要不要多做什麼由她決定） */
 async function makeRoutinePlan(now: number) {
@@ -2552,6 +2601,13 @@ async function routineTick(now: number) {
   if (busy.isBusy(now) || busy.hasPending()) return;
   const item = busy.duePlanItem(now);
   if (!item) return;
+  // 12/1：正在陪主人散步之類的 → 延後 30 分鐘，不丟下主人跑去做
+  const tg = await withMasterNow(now);
+  if (tg.yes) {
+    busy.setTogether(tg.what, now + 30 * 60_000, item);
+    console.log(`[作息] 到了打算${item.label}的時間，但她正在陪主人${tg.what} → 延後 30 分鐘`);
+    return;
+  }
   const late = now - planTime(routineDay(now), item.at);
   if (!masterOffWork(now) || eventClients.size === 0) {
     // 主人在上班、睡了、或桌寵沒開：過了半小時就當她自己做完了
@@ -2581,6 +2637,7 @@ async function busyTick(now = Date.now()) {
   if (now - lastBusyRoll < 15 * 60 * 1000 || eventClients.size === 0) return;
   lastBusyRoll = now;
   if (!busy.shouldAutoStart(now)) return;
+  if (busy.isTogether(now) || (await withMasterNow(now)).yes) return; // 12/1：陪主人的時候不自己跑開
   const r = busy.start({}, now);
   if (!r) return;
   pushEvent('busy', busy.snapshot());

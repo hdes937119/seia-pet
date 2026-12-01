@@ -119,6 +119,8 @@ export interface BusyPlanItem {
   at: string;
   minutes: number;
   status: 'todo' | 'nudged' | 'done' | 'skipped';
+  /** 正在陪主人（散步…）→ 延到這個時間再看 */
+  snoozeUntil?: number;
 }
 
 export interface BusyState {
@@ -160,6 +162,8 @@ export interface BusyState {
   lastDone: Record<string, number>;
   /** 她今晚的打算 */
   plan: null | { day: string; items: BusyPlanItem[]; madeAt: number };
+  /** 12/1：她正在陪主人做事（散步、吃飯…）→ 這段時間不自己跑開 */
+  together: null | { what: string; until: number };
   autoEnabled: boolean;
 }
 
@@ -200,7 +204,7 @@ type Resolved = { id: string; label: string; emoji: string; awayNote: string; mi
 export function createBusy(dataDir: string, deps: BusyDeps) {
   const file = path.join(dataDir, 'world', 'busy.json');
   const log = deps.log || console.log;
-  let st: BusyState = { current: null, pending: null, interrupted: null, missed: [], last: null, history: [], lastDone: {}, plan: null, autoEnabled: true };
+  let st: BusyState = { current: null, pending: null, interrupted: null, missed: [], last: null, history: [], lastDone: {}, plan: null, together: null, autoEnabled: true };
   try {
     if (fs.existsSync(file)) st = { ...st, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
   } catch {
@@ -472,7 +476,17 @@ export function createBusy(dataDir: string, deps: BusyDeps) {
       if (changed) save();
       return null;
     }
-    return st.plan.items.find((i) => (i.status === 'todo' || i.status === 'nudged') && planTime(st.plan!.day, i.at) <= now) || null;
+    return st.plan.items.find((i) => (i.status === 'todo' || i.status === 'nudged') && planTime(st.plan!.day, i.at) <= now && !(i.snoozeUntil && i.snoozeUntil > now)) || null;
+  }
+
+  /** 正在陪主人：這件事延後、這段時間不跑開 */
+  function setTogether(what: string, until: number, item?: BusyPlanItem | null) {
+    st.together = { what: String(what || '一起做事').slice(0, 20), until };
+    if (item) item.snoozeUntil = until;
+    save();
+  }
+  function isTogether(now = Date.now()) {
+    return !!st.together && now < st.together.until;
   }
 
   function markPlan(item: BusyPlanItem, status: BusyPlanItem['status']) {
@@ -502,8 +516,10 @@ export function createBusy(dataDir: string, deps: BusyDeps) {
     if (h >= 17 || h < 3) {
       const items = planItems(now);
       const left = items.filter((i) => i.status === 'todo' || i.status === 'nudged');
-      const nudge = left.find((i) => planTime(st.plan!.day, i.at) <= now);
+      const together = isTogether(now) ? st.together : null;
+      const nudge = together ? undefined : left.find((i) => planTime(st.plan!.day, i.at) <= now && !(i.snoozeUntil && i.snoozeUntil > now));
       const lines: string[] = [];
+      if (together) lines.push(`你現在在陪主人${together.what}，今晚打算的事等你們結束再說，現在不用提。`);
       if (items.length) lines.push(`你今晚的打算：${items.map((i) => `${i.at} ${i.label}${i.status === 'done' ? '（做了）' : i.status === 'skipped' ? '（跳過）' : ''}`).join('、')}`);
       lines.push(`作息：${describeRoutine(now)}`);
       if (nudge)
@@ -547,6 +563,8 @@ export function createBusy(dataDir: string, deps: BusyDeps) {
     routineStatus,
     describeRoutine,
     hasPlanFor,
+    setTogether,
+    isTogether,
     setPlan,
     duePlanItem,
     markPlan,
