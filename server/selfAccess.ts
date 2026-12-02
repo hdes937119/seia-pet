@@ -4,9 +4,10 @@
  * - 工坊（WSL）：工作用的帳號不用密碼就能 sudo；dsh 用 danger-full-access（不開沙盒，見 workshop.ts permMode）。
  * - 主人的 Windows：每個磁碟唯讀掛到 /mnt/win/<代號小寫>。藏起來（主人 11/10 選的）：Windows 系統資料夾、桌寵的 .env 和
  *   ngrok-authtoken.txt、各瀏覽器的使用者資料（密碼、登入 cookie）、ngrok 設定、.ssh。
- * - 她自己的程式（桌寵專案）：可讀寫掛到 /mnt/self（.env、ngrok-authtoken.txt 一樣藏）。
- * - 每次工坊開工前把桌寵程式碼備份到 logs/self-backups/<id>.tar.gz，做完比對：有改就記到 data/self-edits.jsonl，
- *   沒改就刪掉備份。主人用「回溯西雅改的程式.bat」（scripts/self/rollback.ts）回到某次修改之前。
+ * - 她自己的程式（桌寵專案）：12/3 起真的專案唯讀掛在 /mnt/self-live；每次開工複製一份到工坊（~/workshop/selfstage/cur）
+ *   掛到 /mnt/self 給助手改。做完由 scripts/self/selfstage.mjs 比對、跑她的測試，交給 server/selfReview.ts 檢查型別、
+ *   決定直接套用（只動她自己的地方）或放進待審區（動到核心）。套用前會備份，記到 data/self-edits.jsonl，
+ *   主人用「回溯西雅改的程式.bat」（scripts/self/rollback.ts）回到某次修改之前。
  * - 聊天工具 my_computer：在 Windows 這邊直接列資料夾、讀檔、用檔名找（同一份藏起來的清單）。
  *
  * 注意：她在工坊有 sudo，所以「唯讀」「藏起來」擋得住不小心和一般的網頁誘導，擋不住刻意用 root 拆掉。這是主人知道並同意的。
@@ -18,7 +19,7 @@ import os from 'os';
 import crypto from 'crypto';
 import { spawn } from 'child_process';
 import { wslEnv, collector } from './winText';
-import { packTarGz, readDirEntries } from './tarball';
+import { readDirEntries } from './tarball';
 
 export interface SelfEdit {
   at: number;
@@ -113,8 +114,11 @@ export function createSelfAccess(o: { root: string; dataDir: string; distro: str
       const mp = `/mnt/win/${L.toLowerCase()}`;
       lines.push(`mkdir -p ${mp}; mountpoint -q ${mp} || mount -t drvfs '${L}:' ${mp} -o ro,uid=1000,gid=1000 || echo "===SEIA:WINFAIL ${L}"`);
     }
-    lines.push(`SRC=$(echo ${b64(o.root)} | base64 -d); mkdir -p /mnt/self; mountpoint -q /mnt/self || mount -t drvfs "$SRC" /mnt/self -o rw,uid=1000,gid=1000 || echo "===SEIA:SELFFAIL 1"`);
-    const hide = [...hidden().map(toWsl), '/mnt/self/.env', '/mnt/self/ngrok-authtoken.txt'].filter(Boolean);
+    // 12/3：真的專案只唯讀掛在 /mnt/self-live；/mnt/self 是每次開工的副本（stage），舊版可寫的掛載先拆掉
+    lines.push('for i in 1 2 3 4 5 6; do mountpoint -q /mnt/self || break; umount -R -l /mnt/self 2>/dev/null || umount -l /mnt/self 2>/dev/null; done');
+    lines.push('mkdir -p /mnt/self; mountpoint -q /mnt/self && echo "===SEIA:SELFFAIL umount"');
+    lines.push(`SRC=$(echo ${b64(o.root)} | base64 -d); mkdir -p /mnt/self-live; mountpoint -q /mnt/self-live || mount -t drvfs "$SRC" /mnt/self-live -o ro,uid=1000,gid=1000 || echo "===SEIA:SELFFAIL live"`);
+    const hide = [...hidden().map(toWsl), '/mnt/self-live/.env', '/mnt/self-live/ngrok-authtoken.txt'].filter(Boolean);
     for (const h of hide)
       lines.push(
         `P=$(echo ${b64(h)} | base64 -d); if findmnt -n --mountpoint "$P" >/dev/null 2>&1; then :; elif [ -d "$P" ]; then mount -t tmpfs -o ro,size=4k,mode=000 seia-hidden "$P" || echo "===SEIA:HIDEFAIL $P"; elif [ -f "$P" ]; then mount --bind /dev/null "$P" || echo "===SEIA:HIDEFAIL $P"; fi`
@@ -123,15 +127,16 @@ export function createSelfAccess(o: { root: string; dataDir: string; distro: str
     return lines.join('\n');
   }
 
-  function runRoot(script: string, timeoutSec = 60): Promise<string> {
+  function runRoot(script: string, timeoutSec = 60, asUser = false): Promise<string> {
     return new Promise((resolve) => {
       let child;
+      const file = asUser ? '/tmp/seia-self-user.sh' : '/tmp/seia-access.sh';
       try {
-        child = spawn('wsl.exe', ['-d', o.distro, '-u', 'root', '-e', 'bash', '-c', `echo ${b64(script)} | base64 -d > /tmp/seia-access.sh && bash /tmp/seia-access.sh`], { windowsHide: true, env: wslEnv() });
+        child = spawn('wsl.exe', ['-d', o.distro, ...(asUser ? [] : ['-u', 'root']), '-e', 'bash', '-c', `echo ${b64(script)} | base64 -d > ${file} && bash ${file}`], { windowsHide: true, env: wslEnv() });
       } catch (e: any) {
         return resolve(`===SEIA:ERR ${e?.message || e}`);
       }
-      const out = collector();
+      const out = collector(96 * 1024 * 1024);
       child.stdout.on('data', (d: Buffer) => out.push(d));
       child.stderr.on('data', (d: Buffer) => out.push(d));
       const t = setTimeout(() => child.kill(), timeoutSec * 1000);
@@ -158,48 +163,39 @@ export function createSelfAccess(o: { root: string; dataDir: string; distro: str
     return out.includes('===SEIA:ACCESS ok') && !bad.some((l) => /SELFFAIL|HIDEFAIL/.test(l));
   }
 
-  /* ===== 改自己的程式：備份、比對、紀錄 ===== */
-  const manifests = new Map<string, Map<string, string>>();
-  function before(id: string) {
-    if (!enabled()) return;
-    try {
-      const entries = selfFiles(o.root);
-      manifests.set(id, new Map(entries.map((e) => [e.path, md5(e.data)])));
-      fs.mkdirSync(backupDir, { recursive: true });
-      fs.writeFileSync(path.join(backupDir, `${id}.tar.gz`), packTarGz(entries));
-    } catch (err: any) {
-      log(`[改自己] ⚠️ 開工前備份失敗：${err?.message}`);
+  /* ===== 改自己的程式：開工前做副本，做完比對（12/3） ===== */
+  // 副本和比對都在工坊裡做（scripts/self/selfstage.mjs）；檢查型別、套用、待審在 server/selfReview.ts
+  const stageTool = () => fs.readFileSync(path.join(o.root, 'scripts', 'self', 'selfstage.mjs'), 'utf8');
+  const userHead = (skipRe: string) =>
+    `export NVM_DIR="$HOME/.nvm"; . "$NVM_DIR/nvm.sh" >/dev/null 2>&1\nmkdir -p "$HOME/workshop"\necho '${b64(stageTool())}' | base64 -d > "$HOME/workshop/selfstage.mjs"\nexport SELF_SKIP_RE_B64='${b64(skipRe)}'\n`;
+  const staged = new Set<string>();
+  /** 上一次做完的比對還在跑時，下一件工作要等它（不然副本會被換掉） */
+  let checking: Promise<unknown> = Promise.resolve();
+  async function before(id: string, skipRe: string) {
+    if (!enabled() || !isWin) return;
+    await checking.catch(() => {});
+    staged.delete(id);
+    const copy = await runRoot(`${userHead(skipRe)}node "$HOME/workshop/selfstage.mjs" copy /mnt/self-live "$HOME/workshop/selfstage"`, 180, true);
+    if (!/===SEIA:STAGE ok/.test(copy)) {
+      log(`[改自己] ⚠️ 開工前做不出副本，這次不能改自己的程式：${copy.slice(-300)}`);
+      return;
     }
+    const bind = await runRoot(
+      ['set +e', 'U=$(id -nu 1000 2>/dev/null || echo user)', 'H=$(getent passwd "$U" | cut -d: -f6)', 'mkdir -p /mnt/self', 'mountpoint -q /mnt/self || mount --bind "$H/workshop/selfstage/cur" /mnt/self || echo "===SEIA:SELFFAIL bind"', 'mountpoint -q /mnt/self && echo "===SEIA:BIND ok"'].join('\n')
+    );
+    if (!/===SEIA:BIND ok/.test(bind)) {
+      log(`[改自己] ⚠️ 副本掛不上 /mnt/self：${bind.slice(-300)}`);
+      return;
+    }
+    staged.add(id);
   }
-  function after(id: string, title: string): SelfEdit | null {
-    const old = manifests.get(id);
-    if (!old) return null;
-    manifests.delete(id);
-    const backup = path.join(backupDir, `${id}.tar.gz`);
-    try {
-      const now = new Map(selfFiles(o.root).map((e) => [e.path, md5(e.data)]));
-      const changed: string[] = [];
-      const added: string[] = [];
-      const deleted: string[] = [];
-      for (const [p, h] of now) {
-        if (!old.has(p)) added.push(p);
-        else if (old.get(p) !== h) changed.push(p);
-      }
-      for (const p of old.keys()) if (!now.has(p)) deleted.push(p);
-      if (!changed.length && !added.length && !deleted.length) {
-        fs.rmSync(backup, { force: true });
-        return null;
-      }
-      const e: SelfEdit = { at: Date.now(), id, title, changed, added, deleted, backup: path.relative(o.root, backup).replace(/\\/g, '/'), type: 'edit' };
-      fs.mkdirSync(path.dirname(editLog), { recursive: true });
-      fs.appendFileSync(editLog, `${JSON.stringify(e)}\n`);
-      log(`[改自己] 「${title}」改了自己的程式：改 ${changed.length}、新增 ${added.length}、刪除 ${deleted.length}（${[...changed, ...added, ...deleted].slice(0, 8).join('、')}）；備份 ${e.backup}`);
-      prune();
-      return e;
-    } catch (err: any) {
-      log(`[改自己] ⚠️ 做完比對失敗：${err?.message}`);
-      return null;
-    }
+  /** 做完：在工坊裡比對副本、跑她的測試，回傳原始輸出（server/selfReview.ts 的 parseSelfStage 解析） */
+  function after(id: string, skipRe: string): Promise<string> {
+    if (!staged.has(id)) return Promise.resolve('');
+    staged.delete(id);
+    const p = runRoot(`${userHead(skipRe)}node "$HOME/workshop/selfstage.mjs" check "$HOME/workshop/selfstage"`, 300, true);
+    checking = p;
+    return p;
   }
   function prune() {
     try {
@@ -344,7 +340,7 @@ export function createSelfAccess(o: { root: string; dataDir: string; distro: str
     return `「${p}」裡有 ${list.length} 個項目${list.length > rows.length ? `（列出 ${rows.length} 個）` : ''}：\n${rows.join('\n') || '（空的）'}`;
   }
 
-  return { enabled, ensure, before, after, recent, isHidden, toWsl, drives, mountScript, npmInstall, restartPet, browse, root: o.root };
+  return { enabled, ensure, before, after, recent, prune, isHidden, toWsl, drives, mountScript, npmInstall, restartPet, browse, root: o.root };
 }
 
 export type SelfAccess = ReturnType<typeof createSelfAccess>;

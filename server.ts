@@ -44,6 +44,7 @@ import {
 import { createUsage, usageTask, currentTask, trialState } from './server/usage';
 import { createWorkshop, type Work } from './server/workshop';
 import { createSelfAccess, type SelfEdit } from './server/selfAccess';
+import { createSelfReview, parseSelfStage, SELF_SKIP_RE_SRC } from './server/selfReview';
 import { createFolders } from './server/folders';
 import { createThreads, type ChatLine } from './server/threads';
 import { createBusy, routineDay, planTime } from './server/busy';
@@ -217,15 +218,26 @@ async function onSelfEdited(e: SelfEdit) {
     setTimeout(() => selfAccess.restartPet(), 30_000);
   }
 }
+// 12/3：改自己的程式先檢查（她的測試、型別），只動她自己的地方直接套用，動到核心放進待審區等主人請 Claude 審查（server/selfReview.ts）
+const selfReview = createSelfReview({
+  root: __dirname,
+  dataDir: DATA_DIR,
+  log: (m) => console.log(m),
+  onApplied: (e) => onSelfEdited(e),
+  notify: (text) => void commissionNotify('我改了自己的核心程式，在等審查喵', text, 'happy'),
+});
+setInterval(() => void selfReview.tick(), 30_000);
 const workshop = createWorkshop(DATA_DIR, {
   access: {
     before: async (id) => {
       await selfAccess.ensure();
-      selfAccess.before(id);
+      await selfAccess.before(id, SELF_SKIP_RE_SRC);
     },
     after: async (id, title) => {
-      const e = selfAccess.after(id, title);
-      if (e) await onSelfEdited(e);
+      const out = await selfAccess.after(id, SELF_SKIP_RE_SRC);
+      const c = out ? parseSelfStage(out, id, title) : null;
+      if (out && !/===SEIA:SELFSUM/.test(out)) console.warn(`[改自己] ⚠️ 做完比對沒有結果：${out.slice(-300)}`);
+      if (c) await selfReview.handle(c);
     },
   },
   // 工作桌「給西雅」裡有東西 → 每次開工唯讀放進 /mnt/seia/desk
@@ -4499,7 +4511,9 @@ const COMMISSION_CAPABILITIES = `你能用的（照實規劃，不要承諾做�
 - 研究：查網路、讀公開網頁、記研究筆記。
 - 工坊專案工作區：工坊助手在隔離的 Linux 裡寫程式並實際執行（Python 3 標準函式庫、Node.js 內建模組，不能裝套件），可以連網下載公開資料；程式和資料會保存下來，下次接著做。
 - 給主人用的工具：做好的程式可以登記成工具，主人在設定面板按一下就重跑（不花 AI 額度），也可以排程每隔幾小時自動跑一次、累積歷史資料；結果是一份報告（Markdown）和一個離線網頁（資料要寫在網頁裡）。電腦要開著排程才會跑。
-- 不能：登入網站、用需要金鑰或付費的服務、操作主人電腦上的程式、安裝軟體；有些網站會擋程式抓資料，這要先驗證。
+- 改你自己（桌寵本身）：工坊助手可以改你自己的程式（畫面、功能、背景、按鈕、選單都算），做法是在副本上改、寫測試，桌寵檢查過才套用：只動 public/mine、src/mine、public/pet（你自己的東西）檢查過就直接生效；動到其他地方（核心程式）要等主人請 Claude 審查通過才生效，所以計畫裡要預留「等審查」這一步。改壞了主人可以一鍵回溯。
+- 配件：做好的網頁作品可以申請裝成主人桌寵上的配件（propose_widget），主人同意就能從圓形選單打開。
+- 不能：登入網站、用需要金鑰或付費的服務、操作主人電腦上**其他**的程式、在主人的 Windows 上安裝軟體（工坊那台 Linux 裡可以裝）；有些網站會擋程式抓資料，這要先驗證。
 - 每個階段做完要跟主人報告、等主人同意才往下做。`;
 
 /** 寫計畫（第一次，或主人要求修改後重寫）→ 交給主人看 */
@@ -5648,10 +5662,10 @@ function studyNote(now = Date.now()): string {
 /** 給聊天：她最近改了自己的哪些程式（一天內） */
 function selfEditNote(now = Date.now()): string {
   const list = selfAccess.recent(5).filter((e) => now - e.at < 24 * 3_600_000);
-  if (!list.length) return '';
+  if (!list.length) return selfReview.note(now);
   return `\n【你最近改了自己的程式】${list
     .map((e) => `${e.type === 'rollback' ? '主人回溯了：' : ''}「${e.title}」${[...e.changed, ...e.added, ...e.deleted].slice(0, 5).join('、')}`)
-    .join('；')}。主人問起就照實說改了什麼；壞掉的話主人可以用「回溯西雅改的程式.bat」回到改之前。`;
+    .join('；')}。主人問起就照實說改了什麼；壞掉的話主人可以用「回溯西雅改的程式.bat」回到改之前。${selfReview.note(now)}`;
 }
 function studyNoteCore(now = Date.now()): string {
   const list = recentStudies.filter((x) => now - x.at < 6 * 3_600_000);
