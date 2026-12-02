@@ -48,7 +48,7 @@ import { MemoryNotebookModal } from './components/MemoryNotebookModal';
 import { IdleVideoBacklogModal } from './components/IdleVideoBacklogModal';
 import { ChatInterface } from './components/ChatInterface';
 import { WindowDragCorners } from './components/WindowDragCorners';
-import { CottageBackground } from './mine/CottageBackground';
+import { CottageBackground, type CottageObjectId, type CottageObjectInfo } from './mine/CottageBackground';
 import { CottageToggleButton } from './mine/CottageToggleButton';
 
 const AUTO_HIDE_KEY = 'gemini_twin_cat_auto_hide';
@@ -253,6 +253,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('look');
   const [cottageOpen, setCottageOpen] = useState(false);
+  const [activeCottageObjectId, setActiveCottageObjectId] = useState<CottageObjectId | null>(null);
 
   const toggleCottage = useCallback(() => {
     setCottageOpen((prev) => {
@@ -260,6 +261,18 @@ export default function App() {
       const seiaApi = typeof window !== 'undefined' ? (window as any).seia : undefined;
       if (typeof seiaApi?.say === 'function') {
         void seiaApi.say(next ? '展開愛的小屋囉' : '先把小屋收起來');
+      }
+      return next;
+    });
+    setActiveCottageObjectId(null);
+  }, []);
+
+  const handleCottageObjectInteract = useCallback((obj: CottageObjectInfo) => {
+    setActiveCottageObjectId((prev) => {
+      const next = prev === obj.id ? null : obj.id;
+      const seiaApi = typeof window !== 'undefined' ? (window as any).seia : undefined;
+      if (typeof seiaApi?.say === 'function') {
+        void seiaApi.say(next ? obj.seiaLine : `先離開${obj.roomLabel}囉`);
       }
       return next;
     });
@@ -1211,7 +1224,11 @@ export default function App() {
       )}
 
       {/* 愛的小屋背景圖層（展開時顯示，收起時卸載恢復透明穿透） */}
-      <CottageBackground open={cottageOpen} />
+      <CottageBackground
+        open={cottageOpen}
+        activeObjectId={activeCottageObjectId}
+        onObjectInteract={handleCottageObjectInteract}
+      />
 
       {/* 小屋背景開關切換按鈕（不加 data-passthrough，透明模式下也能點擊） */}
       <CottageToggleButton open={cottageOpen} onToggle={toggleCottage} />

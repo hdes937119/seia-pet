@@ -15,8 +15,10 @@
 import fs from 'fs';
 import path from 'path';
 
-export type DrawKind = 'outfit' | 'prop' | 'expression' | 'sticker';
-export const DRAW_KINDS: DrawKind[] = ['outfit', 'prop', 'expression', 'sticker'];
+export type DrawKind = 'outfit' | 'prop' | 'expression' | 'sticker' | 'scene';
+export const DRAW_KINDS: DrawKind[] = ['outfit', 'prop', 'expression', 'sticker', 'scene'];
+/** 12/3 scene（房間、背景插畫）可以選的長寬比 */
+export const SCENE_ASPECTS = ['9:16', '3:4', '1:1', '4:3', '16:9'];
 
 export interface WardrobeItem {
   id: string;
@@ -44,6 +46,9 @@ export interface WardrobeItem {
   superseded?: boolean;
   retryOf?: string;
   attempt?: number;
+  /** 12/3 scene：長寬比；畫好後複製到 public/mine/scenes/ 的路徑（工坊和前端用） */
+  aspect?: string;
+  publicPath?: string;
 }
 
 interface State {
@@ -61,7 +66,9 @@ export interface WardrobeDeps {
   /** 立繪資料夾（public/pet/layered） */
   layeredDir: string;
   /** 呼叫繪圖模型（server.ts 給，含記帳） */
-  generate: (prompt: string, image: { mime: string; data: Buffer }, aspectRatio: string) => Promise<GenerateResult>;
+  generate: (prompt: string, image: { mime: string; data: Buffer }, aspectRatio: string, size?: '1K' | '2K') => Promise<GenerateResult>;
+  /** 12/3：scene 畫好後複製到這裡（public/mine/scenes，她自己的地方，前端直接用 /mine/scenes/<檔名>） */
+  sceneDir?: string;
   log?: (m: string) => void;
 }
 
@@ -92,8 +99,16 @@ const BASE = `The attached image is the official sprite of an original character
 const KEEP_DESIGN = `Keep the character's design identical: face shape, eye colors, hair, cat ears, outfit, line art, colors and shading style.`;
 const GREEN = `Replace the background with a perfectly flat, uniform pure green (#00FF00): no gradient, no texture, no floor, no shadow, no other objects. Do not use any green color on the character or on anything you add.`;
 
-export function drawPrompt(kind: DrawKind, detail: string) {
+export function drawPrompt(kind: DrawKind, detail: string, aspect = '9:16') {
   switch (kind) {
+    case 'scene':
+      return `The attached image is the official sprite of an original character (a chibi anime cat girl). Use it ONLY as the art-style reference: match its line art, coloring, soft shading, palette mood and level of detail.
+
+Draw a background illustration (described in Chinese): ${detail}
+
+Do NOT draw the character or any person unless the description explicitly asks for one; the character sprite will be placed on top of this background later, so leave a clear, unobstructed floor area where a character could stand. Make objects that should be clickable clearly visible and not overlapping each other. No text, labels, UI or watermark.
+
+Output exactly one ${aspect} image.`;
     case 'prop':
       return `${BASE}
 
@@ -188,7 +203,7 @@ export function createWardrobe(dataDir: string, deps: WardrobeDeps) {
   }
 
   function start(
-    req: { kind?: string; title?: string; detail: string; pose?: string; by: WardrobeItem['by']; reason?: string; retryOf?: string; attempt?: number },
+    req: { kind?: string; title?: string; detail: string; pose?: string; by: WardrobeItem['by']; reason?: string; retryOf?: string; attempt?: number; aspect?: string },
     onDone?: (item: WardrobeItem) => void
   ): { ok: true; item: WardrobeItem } | { ok: false; reason: string } {
     const c = canStart();
@@ -196,6 +211,7 @@ export function createWardrobe(dataDir: string, deps: WardrobeDeps) {
     const detail = String(req.detail || '').trim().slice(0, 600);
     if (!detail) return { ok: false, reason: '要說畫什麼' };
     const kind: DrawKind = DRAW_KINDS.includes(req.kind as DrawKind) ? (req.kind as DrawKind) : 'outfit';
+    const aspect = kind === 'scene' ? (SCENE_ASPECTS.includes(String(req.aspect)) ? String(req.aspect) : '9:16') : undefined;
     const pose = String(req.pose || 'body').replace(/\.webp$/i, '');
     if (!poses().includes(pose)) return { ok: false, reason: `沒有這張立繪：${pose}` };
     const d = new Date();
@@ -209,6 +225,7 @@ export function createWardrobe(dataDir: string, deps: WardrobeDeps) {
       reason: req.reason ? String(req.reason).slice(0, 120) : undefined,
       retryOf: req.retryOf,
       attempt: req.attempt || undefined,
+      aspect,
       status: 'generating',
       createdAt: Date.now(),
     };
@@ -220,13 +237,21 @@ export function createWardrobe(dataDir: string, deps: WardrobeDeps) {
     void (async () => {
       try {
         const src = fs.readFileSync(path.join(deps.layeredDir, `${pose}.webp`));
-        const out = await deps.generate(drawPrompt(kind, detail), { mime: 'image/webp', data: src }, kind === 'sticker' ? '1:1' : '3:4');
+        const out =
+          kind === 'scene'
+            ? await deps.generate(drawPrompt(kind, detail, aspect), { mime: 'image/webp', data: src }, aspect || '9:16', '2K')
+            : await deps.generate(drawPrompt(kind, detail), { mime: 'image/webp', data: src }, kind === 'sticker' ? '1:1' : '3:4');
         const ext = out.mime.includes('jpeg') ? 'jpg' : 'png';
         const dir = path.join(root, item.id);
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, `raw.${ext}`), out.data);
         const size = imageSize(out.data);
         Object.assign(item, { status: 'ready', file: `raw.${ext}`, model: out.model, note: out.text.slice(0, 300), width: size?.width, height: size?.height });
+        if (kind === 'scene' && deps.sceneDir) {
+          fs.mkdirSync(deps.sceneDir, { recursive: true });
+          fs.writeFileSync(path.join(deps.sceneDir, `${item.id}.${ext}`), out.data);
+          item.publicPath = `public/mine/scenes/${item.id}.${ext}`;
+        }
         log(`[畫室] 畫好了：${item.title}（${size ? `${size.width}×${size.height}` : '尺寸不明'}，${out.model}）`);
       } catch (err: any) {
         Object.assign(item, { status: 'failed', error: String(err?.message || err).slice(0, 400) });
@@ -285,7 +310,7 @@ export function createWardrobe(dataDir: string, deps: WardrobeDeps) {
       );
   }
 
-  const KIND_LABEL: Record<DrawKind, string> = { outfit: '配件／搭配', prop: '場景小東西', expression: '表情／姿勢', sticker: '貼圖' };
+  const KIND_LABEL: Record<DrawKind, string> = { outfit: '配件／搭配', prop: '場景小東西', expression: '表情／姿勢', sticker: '貼圖', scene: '房間／背景插畫' };
 
   /** 給聊天：最近畫的草稿（還沒用上） */
   function describeForChat(now = Date.now()): string {
@@ -302,7 +327,7 @@ export function createWardrobe(dataDir: string, deps: WardrobeDeps) {
 
   /** 給自主行動的工具說明 */
   function describeTool(): string {
-    return `畫圖：拿你自己的立繪當底，畫一張草稿。options 要填 kind（outfit＝配件或搭配、prop＝場景裡的小東西、expression＝新表情或新姿勢、sticker＝聊天貼圖）和 pose（底圖，從這些挑：${poses().join('、')}）。detail 寫清楚要畫的東西（顏色、材質、樣子），一次一個重點。畫好是草稿，主人同意才會真的用上。今天已畫好 ${productsToday()}／${dailyMax()} 張。`;
+    return `畫圖：拿你自己的立繪當底，畫一張草稿。options 要填 kind（outfit＝配件或搭配、prop＝場景裡的小東西、expression＝新表情或新姿勢、sticker＝聊天貼圖、scene＝房間或背景插畫：用你的立繪當畫風參考、畫面裡不畫你，可加 aspect 長寬比 9:16／3:4／1:1／4:3／16:9，畫好會放在 public/mine/scenes/ 給工坊和畫面用）和 pose（底圖，從這些挑：${poses().join('、')}）。detail 寫清楚要畫的東西（顏色、材質、樣子），一次一個重點。畫好是草稿，主人同意才會真的用上。今天已畫好 ${productsToday()}／${dailyMax()} 張。`;
   }
 
   function snapshot() {
