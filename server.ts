@@ -3884,6 +3884,7 @@ const commissions = createCommissions(DATA_DIR, {
   exclusive: (label, fn) => workshop.exclusive(label, fn),
   costToday: (id) => usage.taskCostTwd(`commission:${id}`),
   unavailable: () => (workshop.knownMissing() ? workshop.healthReason() || '工坊現在不能用' : ''),
+  selfPending: (c) => selfReview.pending().filter((m) => m.title.includes(`委託「${c.title}」`)).length,
   inboxFiles: () => desk.inboxFiles(),
   onStore: (c, dir) => void desk.putCommission(c, dir),
   log: (m) => console.log(m),
@@ -4906,16 +4907,17 @@ async function commissionStageDone(c: Commission, j: ProjectJob) {
   const auto = autoItems(acc);
   const manual = manualItems(acc);
   const pt = j.playtest;
+  const selfWait = selfReview.pending().some((m) => m.title.includes(`委託「${c.title}」`));
   const report = `第 ${i + 1} 階段「${st.title}」做好了：程式在乾淨的資料夾用原本的驗收腳本重驗，${r ? `${r.pass}/${r.total}` : '全部'} 全過${r?.kind === 'baseline' ? '（寫好腳本時現有的成品就已經全過）' : ''}。
 程式檢查過的：
 ${auto.map((it, n) => `${n + 1}. ${it.text}`).join('\n')}
-${manual.length ? `\n要主人自己看的：\n${manual.map((it) => `・${it.text}`).join('\n')}\n` : ''}${pt?.ok && pt.shots ? `\n（試玩截圖 ${pt.shots} 張在面板，只是參考）` : ''}${j.result ? `\n\n工坊助手的說明：${j.result.replace(/\s+/g, ' ').slice(0, 300)}` : ''}`;
+${manual.length ? `\n要主人自己看的：\n${manual.map((it) => `・${it.text}`).join('\n')}\n` : ''}${selfWait ? `\n改她自己程式的部分已經放進待審區，要主人請 Claude 審查通過才會真的套用到桌寵上（審查通過前不會開下一個階段）。\n` : ''}${pt?.ok && pt.shots ? `\n（試玩截圖 ${pt.shots} 張在面板，只是參考）` : ''}${j.result ? `\n\n工坊助手的說明：${j.result.replace(/\s+/g, ' ').slice(0, 300)}` : ''}`;
   commissions.addCheckpoint(c, 'stage', report, manual.length ? `這幾項要你親自看看：${manual.map((it) => it.text).join('；')}` : '', { auto: true });
   if (c.projectId) research.append(c.projectId, 'note', `第 ${i + 1} 階段驗收全過，程式交了檢查點給主人。`);
   console.log(`[委託] 「${c.title}」第 ${i + 1} 階段驗收全過，自動交檢查點`);
   await commissionNotify(
     `「${c.title}」第 ${i + 1} 階段做好了！`,
-    `「${c.title}」第 ${i + 1} 階段「${st.title}」驗收 ${r ? `${r.pass}/${r.total}` : ''} 全過了喵～${manual.length ? `\n還有幾項要你親自看：\n${manual.map((it) => `・${it.text}`).join('\n')}` : ''}\n\n沒問題的話回我「可以」，要改哪裡直接說～`,
+    `「${c.title}」第 ${i + 1} 階段「${st.title}」驗收 ${r ? `${r.pass}/${r.total}` : ''} 全過了喵～${selfWait ? '\n改到我自己程式的部分在等審查，開 Claude 的對話說「審查」就可以～' : ''}${manual.length ? `\n還有幾項要你親自看：\n${manual.map((it) => `・${it.text}`).join('\n')}` : ''}\n\n沒問題的話回我「可以」，要改哪裡直接說～`,
     'proud'
   );
 }

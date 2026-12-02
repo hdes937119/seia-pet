@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { BookOpen, Film, Settings2, Monitor, MessageCircle, Mic, Music2, Puzzle } from 'lucide-react';
+import { BookOpen, Film, Settings2, Monitor, MessageCircle, Mic, Music2, Puzzle, Home } from 'lucide-react';
 import {
   PersonalityConfig,
   MemoryKeyword,
@@ -48,6 +48,8 @@ import { MemoryNotebookModal } from './components/MemoryNotebookModal';
 import { IdleVideoBacklogModal } from './components/IdleVideoBacklogModal';
 import { ChatInterface } from './components/ChatInterface';
 import { WindowDragCorners } from './components/WindowDragCorners';
+import { CottageBackground } from './mine/CottageBackground';
+import { CottageToggleButton } from './mine/CottageToggleButton';
 
 const AUTO_HIDE_KEY = 'gemini_twin_cat_auto_hide';
 
@@ -250,6 +252,18 @@ export default function App() {
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('look');
+  const [cottageOpen, setCottageOpen] = useState(false);
+
+  const toggleCottage = useCallback(() => {
+    setCottageOpen((prev) => {
+      const next = !prev;
+      const seiaApi = typeof window !== 'undefined' ? (window as any).seia : undefined;
+      if (typeof seiaApi?.say === 'function') {
+        void seiaApi.say(next ? '展開愛的小屋囉' : '先把小屋收起來');
+      }
+      return next;
+    });
+  }, []);
 
   // 自主網路探索
   const [exploreSettings, setExploreSettings] = useState<ExploreSettings>(() => {
@@ -1133,6 +1147,13 @@ export default function App() {
       onSelect: () => setMusicOpen((v) => !v),
     },
     {
+      id: 'cottage',
+      label: cottageOpen ? '收起小屋' : '小屋背景',
+      icon: <Home className="w-5 h-5" />,
+      active: cottageOpen,
+      onSelect: toggleCottage,
+    },
+    {
       id: 'settings',
       label: '設定',
       icon: <Settings2 className="w-5 h-5" />,
@@ -1172,6 +1193,7 @@ export default function App() {
       pet.state === 'patting' ||
       isChatOpen ||
       settingsOpen ||
+      cottageOpen ||
       radialMenu.open ||
       activeModal !== 'none',
   });
@@ -1187,6 +1209,12 @@ export default function App() {
       {!isElectron && (
         <div data-passthrough className="absolute inset-0 -z-10 bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950" />
       )}
+
+      {/* 愛的小屋背景圖層（展開時顯示，收起時卸載恢復透明穿透） */}
+      <CottageBackground open={cottageOpen} />
+
+      {/* 小屋背景開關切換按鈕（不加 data-passthrough，透明模式下也能點擊） */}
+      <CottageToggleButton open={cottageOpen} onToggle={toggleCottage} />
 
       {/* 四個角落的拖曳把手（只在 Electron 桌寵視窗顯示） */}
       <WindowDragCorners />

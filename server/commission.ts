@@ -57,6 +57,8 @@ export interface Acceptance {
   run?: string;
   /** 腳本鎖住時的 md5（accept/ 和 ACCEPT.json） */
   md5?: string;
+  /** 12/3：'self'＝這個階段改的是西雅自己的程式（驗收測 /mnt/self 的副本，不測工作區） */
+  target?: 'self';
   /** 自我檢查的說明（參考答案過了沒） */
   selfCheck?: string;
   failReason?: string;
@@ -232,6 +234,8 @@ export interface CommissionDeps {
   costToday: (id: string) => number;
   /** 工坊不能用的原因（例如這台電腦還沒裝工坊）；空字串＝可以用 */
   unavailable?: () => string;
+  /** 12/3：這個委託改她自己程式、還在等審查的改動有幾份 */
+  selfPending?: (c: Commission) => number;
   log?: (m: string) => void;
 }
 
@@ -303,7 +307,8 @@ ${auto.map((it, i) => `${i + 1}. ${it.text}`).join('\n')}
 ${manual.length ? `（下面這些由主人自己看，不用寫進腳本：${manual.map((it) => it.text).join('；')}）\n` : ''}${a.note ? `西雅的補充：${a.note}\n` : ''}
 要做的：
 1. 在 accept/ 資料夾寫驗收腳本（Node 或 Python 都可以），上面每一條寫成一項（或幾項）測試，照順序編號。
-2. 腳本測的是「環境變數 ACCEPT_TARGET 指定的資料夾」裡的成品（相對於工作區根目錄；沒設就是工作區根目錄 .），不要測 accept/ 自己。
+2. 腳本測的是「環境變數 ACCEPT_TARGET 指定的資料夾」裡的成品（相對於工作區根目錄，也可能是絕對路徑；沒設就是工作區根目錄 .），不要測 accept/ 自己。
+   **如果這個階段要改的是西雅自己的程式（桌寵本身：畫面、背景、按鈕、選單、後端）**：ACCEPT.json 加上 "target": "self"。這樣程式會把她的程式副本（/mnt/self）複製一份，用 ACCEPT_TARGET 指給腳本測，所以腳本要把 ACCEPT_TARGET 當成桌寵專案的根目錄（例如 ACCEPT_TARGET/src/App.tsx）；參考答案 accept/reference/ 也要照這個結構放最小的版本。這種階段不要把她的程式複製到工作區。自己試跑時用 ACCEPT_TARGET=/mnt/self。
 3. 輸出格式固定（程式會照這個讀）：每一項一行「PASS 編號 說明」或「FAIL 編號 說明：原因」，最後一行「RESULT 過的數量/總數」。全部過時結束代碼 0，否則非 0。每一項要有時間限制，整個腳本 120 秒內跑完；不要等使用者輸入。
 4. 在工作區根目錄寫 ACCEPT.json：{"run": "node accept/accept.mjs", "reference": true}（run＝在工作區根目錄執行的指令）。
 5. 網頁用 jsdom 測（已經裝在上層資料夾，require('jsdom') 或 import 就有；jsdom 沒有的瀏覽器功能如 AudioContext 要自己準備假的）。網頁裡的 window.seia 用假的物件：記錄 say、notify、remind、reminders、cancelReminder 的呼叫並回傳 { ok: true }（remind 回傳 { ok: true, id }），也要測「沒有 window.seia 時不會壞」。Python 或 Node 工具就直接執行它、檢查輸出檔或報告。需要連網的項目要分得出「網站暫時抓不到」和「程式錯」。
@@ -326,7 +331,12 @@ export function buildPrompt(c: Commission, a: Acceptance, detail: string) {
 這個階段做完的標準：
 ${autoItems(a).map((it, i) => `${i + 1}. ${it.text}`).join('\n')}
 ${manual.length ? `（主人另外會自己看：${manual.map((it) => it.text).join('；')}——也要照顧到，但不在腳本裡）\n` : ''}${last ? `上一次驗收：${last.pass}/${last.total} 過${last.failing.length ? `；沒過的：${last.failing.slice(0, 6).join('；')}` : ''}\n` : ''}${detail ? `西雅的說明：${detail}\n` : ''}
-做法：
+${
+    a.target === 'self'
+      ? `**這個階段改的是西雅自己的程式（桌寵本身）**：直接改 /mnt/self（這件工作的副本），不要把她的程式複製到工作區。驗收會把 /mnt/self 複製一份來測；自己試跑用 ACCEPT_TARGET=/mnt/self ${a.run}（在工作區根目錄執行）。做完後桌寵會再跑一次這份驗收（加上你在 .seia-selftest/run.sh 寫的測試，可以不寫）和型別檢查；動到核心程式的改動會等主人請 Claude 審查通過才真的套用。.seia-selftest/WHY.md 一定要寫（要改什麼、為什麼、怎麼確認沒弄壞，10 行內）。
+`
+      : ''
+  }做法：
 1. 先讀 HANDOFF.md、PLAN.md、ACCEPT.json 和 accept/ 裡的驗收腳本，再看現有的程式；接著上次的進度做，不要重寫已經能用的部分。
 2. 改程式 → 執行驗收指令 → 看哪幾項 FAIL → 改 → 再執行。一直重複到 RESULT 全部通過才停；不要只做一部分就交。
 3. 不要修改 accept/ 和 ACCEPT.json：做完後程式會用原本的腳本在乾淨的資料夾獨立再驗一次，改了也沒用、還會被記下來。如果你確定某一項驗收本身寫錯了，不要繞過，在 STEP_RESULT.md 寫一節「驗收有問題」說明哪一項、為什麼。
@@ -364,10 +374,19 @@ export function projectJobScript(cid: string, jobId: string, model: string, opts
   const kind = opts.kind || 'work';
   const maxTokens = opts.maxTokens || jobMaxTokens();
   const timeoutSec = opts.timeoutSec || jobTimeoutSec();
+  // 12/3：ACCEPT.json 寫 "target": "self" ＝ 測西雅自己的程式：把 /mnt/self（這件工作的副本）複製一份來測（參考答案照舊測 accept/reference）
   const accRun = (target: string, out: string) =>
     `ACC_RUN=$(node -e 'try{const j=JSON.parse(require("fs").readFileSync("ACCEPT.json","utf8"));process.stdout.write(String(j.run||""))}catch(e){}' 2>/dev/null)
+ACC_SELF=$(node -e 'try{const j=JSON.parse(require("fs").readFileSync("ACCEPT.json","utf8"));process.stdout.write(j.target==="self"?"1":"")}catch(e){}' 2>/dev/null)
 if [ -z "$ACC_RUN" ]; then echo "===SEIA:ACC_NORUN 1"; else
-  ACCEPT_TARGET='${target}' timeout 200 bash -c "$ACC_RUN" > "${out}" 2>&1 </dev/null; ACC_CODE=$?
+  T='${target}'
+  if [ "$ACC_SELF" = 1 ] && [ "$T" != accept/reference ]; then
+    echo "===SEIA:ACC_TARGET self"
+    T="${out}.self"; rm -rf "$T"; mkdir -p "$T"
+    if mountpoint -q /mnt/self; then cp -a /mnt/self/. "$T/"; rm -rf "$T/.seia-selftest"; else echo "===SEIA:ACC_SELFCOPY 0"; fi
+  fi
+  ACCEPT_TARGET="$T" timeout 200 bash -c "$ACC_RUN" > "${out}" 2>&1 </dev/null; ACC_CODE=$?
+  case "$T" in *.self) rm -rf "$T";; esac
 fi`;
   const post =
     kind === 'accept'
@@ -400,6 +419,24 @@ SUM_NOW=$(cd "$J" && { [ -e ACCEPT.json ] && echo ./ACCEPT.json; [ -d accept ] &
 cd "$C"
 ${accRun('.', '$L/' + jobId + '.acc-check.txt')}
 [ -n "$ACC_RUN" ] && echo "===SEIA:ACC_CHECK $ACC_CODE $(tail -c 5000 "$L/${jobId}.acc-check.txt" | base64 -w0)"
+# 12/3：測的是她自己的程式 → 鎖住的驗收腳本也當成「改自己」那關的測試（桌寵比對完副本後會跑 .seia-selftest/run.sh）
+if [ "$ACC_SELF" = 1 ] && mountpoint -q /mnt/self; then
+  K="$W/projects/_lock/${cid}"; rm -rf "$K"; mkdir -p "$K"; cp -a "$S/lock/." "$K/"
+  mkdir -p /mnt/self/.seia-selftest
+  cat > /mnt/self/.seia-selftest/commission-accept.sh <<EOF_SEIA
+#!/usr/bin/env bash
+# 系統產生（委託 ${cid}）：用鎖住的驗收腳本測這份程式
+T="\\$(pwd)"
+cd "$K" || exit 1
+R=\\$(node -e 'try{process.stdout.write(String(JSON.parse(require("fs").readFileSync("ACCEPT.json","utf8")).run||"false"))}catch(e){process.stdout.write("false")}')
+ACCEPT_TARGET="\\$T" timeout 200 bash -c "\\$R"
+EOF_SEIA
+  if [ -f /mnt/self/.seia-selftest/run.sh ]; then
+    grep -q commission-accept.sh /mnt/self/.seia-selftest/run.sh || printf '\n# 系統加上：委託的驗收也要過\nbash "$(dirname "$0")/commission-accept.sh"\n' >> /mnt/self/.seia-selftest/run.sh
+  else
+    printf '#!/usr/bin/env bash\nset -e\nbash "$(dirname "$0")/commission-accept.sh"\n' > /mnt/self/.seia-selftest/run.sh
+  fi
+fi
 cd "$J"`
         : '';
   return `IFS= read -r -t 5 SEIA_KEY || SEIA_KEY=""
@@ -454,7 +491,7 @@ echo "===SEIA:END"
 /** 讀工坊印回來的驗收標記 */
 export function parseAcceptMarkers(stdout: string) {
   const dec = (v: string) => Buffer.from(String(v || '').trim(), 'base64').toString('utf8');
-  const r: { norun?: boolean; cmd?: string; refFlag?: boolean; now?: { code: number; out: string }; ref?: { code: number; out: string }; check?: { code: number; out: string }; tamper?: boolean; jsdomFail?: boolean } = {};
+  const r: { norun?: boolean; cmd?: string; refFlag?: boolean; now?: { code: number; out: string }; ref?: { code: number; out: string }; check?: { code: number; out: string }; tamper?: boolean; jsdomFail?: boolean; target?: 'self'; selfMissing?: boolean } = {};
   for (const line of String(stdout).split(/\r?\n/)) {
     if (!line.startsWith('===SEIA:')) continue;
     const [tag, a = '', b = ''] = line.slice(8).split(' ');
@@ -466,6 +503,8 @@ export function parseAcceptMarkers(stdout: string) {
     else if (tag === 'ACC_CHECK') r.check = { code: Number(a), out: dec(b) };
     else if (tag === 'TAMPER') r.tamper = a === '1';
     else if (tag === 'JSDOM_FAIL') r.jsdomFail = true;
+    else if (tag === 'ACC_TARGET') r.target = a === 'self' ? 'self' : undefined;
+    else if (tag === 'ACC_SELFCOPY' && a === '0') r.selfMissing = true;
   }
   return r;
 }
@@ -789,6 +828,8 @@ ${replies ? `\n## 主人對檢查點的回覆\n${replies}\n` : ''}${
    */
   function nextAuto(c: Commission): 'accept' | 'build' | null {
     if (c.status !== 'active' || waiting(c) || runningJob(c)) return null;
+    // 12/3：上一份改她自己程式的改動還在等審查 → 先不開新的工作（新的副本裡不會有那份改動）
+    if (deps.selfPending?.(c)) return null;
     const a = c.stages[c.stage]?.acceptance;
     if (!a) return null;
     if (a.status === 'approved' && autoItems(a).length) return 'accept';
@@ -804,6 +845,7 @@ ${replies ? `\n## 主人對檢查點的回覆\n${replies}\n` : ''}${
     if (c.status !== 'active') return { ok: false, reason: c.status };
     if (waiting(c)) return { ok: false, reason: '等主人回覆檢查點' };
     if (runningJob(c)) return { ok: false, reason: '工坊還在做' };
+    if (deps.selfPending?.(c)) return { ok: false, reason: '改她自己程式的改動在等審查（主人請 Claude 審查通過才會套用）' };
     if (overBudget(c)) return { ok: false, reason: `今天的委託額度（NT$${c.dailyBudgetTwd}）用完了` };
     if (nextAuto(c)) return { ok: false, reason: '程式會自動接著做（驗收腳本／做到通過）' };
     const maxCycles = Number(process.env.COMMISSION_DAILY_CYCLES) || 0;
@@ -1114,7 +1156,9 @@ ${replies ? `\n## 主人對檢查點的回覆\n${replies}\n` : ''}${
     } else if (am.refFlag === false) {
       selfCheck = '專案太大，沒有參考答案（只檢查了腳本跑得起來、格式正確）';
     } else return fail('沒有 accept/reference/ 參考答案，ACCEPT.json 也沒寫 "reference": false');
+    if (am.target === 'self' && am.selfMissing) return fail('驗收要測西雅自己的程式（"target": "self"），但這次 /mnt/self 的副本沒有準備好，請再試一次');
     acc.run = am.cmd.slice(0, 300);
+    acc.target = am.target;
     acc.md5 = saveLock(c);
     acc.selfCheck = selfCheck;
     acc.failReason = undefined;
