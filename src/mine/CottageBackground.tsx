@@ -125,7 +125,7 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
       data-active-object={activeObj?.id ?? ''}
       data-active-room={activeObj?.roomId ?? ''}
       aria-label="愛的小屋背景"
-      className="absolute inset-0 z-10 pointer-events-auto select-none bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center pt-12 pb-4 px-3 sm:px-6"
+      className="absolute inset-0 z-10 pointer-events-auto select-none rounded-2xl overflow-hidden bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center pt-10 pb-3 px-3 sm:px-5"
     >
       {/* 頂部互動狀態膠囊（與右上角切換按鈕錯開） */}
       <div
@@ -151,7 +151,7 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
       {/* 2D 向量小屋場景 */}
       <svg
         viewBox="0 0 800 520"
-        className="w-full h-full max-w-4xl max-h-[82vh] drop-shadow-[0_14px_36px_rgba(15,23,42,0.72)]"
+        className="w-full h-full max-w-4xl max-h-[86%] drop-shadow-[0_14px_36px_rgba(15,23,42,0.72)]"
         aria-label="2D 小屋格局"
       >
         <defs>

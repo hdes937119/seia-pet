@@ -123,8 +123,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = (props) => {
   return (
     <section
       aria-hidden={!open}
-      className={`absolute z-50 right-2 bottom-[calc(var(--pet-h)+14px)] w-[min(440px,calc(100%-16px))] h-[min(560px,calc(100%-var(--pet-h)-24px))] flex flex-col rounded-2xl border border-purple-400/30 bg-slate-950/80 backdrop-blur-xl shadow-2xl shadow-purple-950/50 text-slate-100 overflow-hidden transition-all duration-200 ${
-        open ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3 pointer-events-none invisible'
+      className={`absolute z-50 right-2 top-2 bottom-2 w-[min(440px,calc(100%-16px))] flex flex-col rounded-2xl border border-purple-400/30 bg-slate-950/85 backdrop-blur-xl shadow-2xl shadow-purple-950/50 text-slate-100 overflow-hidden transition-all duration-200 ${
+        open ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-3 pointer-events-none invisible'
       }`}
     >
       <header className="flex items-center justify-between px-3 py-2 border-b border-white/10 bg-slate-900/60 shrink-0">

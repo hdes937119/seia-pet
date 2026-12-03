@@ -67,9 +67,11 @@ ipcMain.on('set-pin-mode', (_event, mode) => {
 
 function createWindow() {
     mainWindow = new BrowserWindow({
-        // 浮動版面：右下角是立繪，上方留空間給漫畫氣泡式對話框
-        width: 470,
-        height: 820,
+        // 寬型橫向版面：主立繪與愛的小屋舞台＋側邊獨立對話視窗（水平並列）
+        width: 900,
+        height: 540,
+        minWidth: 760,
+        minHeight: 420,
         transparent: true,
         frame: false,
         alwaysOnTop: true,

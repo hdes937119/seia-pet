@@ -1223,63 +1223,124 @@ export default function App() {
         <div data-passthrough className="absolute inset-0 -z-10 bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950" />
       )}
 
-      {/* 愛的小屋背景圖層（展開時顯示，收起時卸載恢復透明穿透） */}
-      <CottageBackground
-        open={cottageOpen}
-        activeObjectId={activeCottageObjectId}
-        onObjectInteract={handleCottageObjectInteract}
-      />
-
-      {/* 小屋背景開關切換按鈕（不加 data-passthrough，透明模式下也能點擊） */}
-      <CottageToggleButton open={cottageOpen} onToggle={toggleCottage} />
-
       {/* 四個角落的拖曳把手（只在 Electron 桌寵視窗顯示） */}
       <WindowDragCorners />
 
-      {/* 對話框：像漫畫氣泡一樣從立繪旁邊彈出 */}
-      <AnimatePresence>
-        {isChatOpen && (
+      {/* 寬型框框主容器：水平並列 Flexbox（左側主立繪與愛的小屋舞台 + 右側獨立對話視窗） */}
+      <div
+        data-passthrough
+        data-role="wide-pet-frame"
+        className="relative z-10 flex flex-row flex-nowrap w-full h-full min-w-0 min-h-0 p-2 gap-2.5"
+      >
+        {/* 主立繪與愛的小屋舞台區塊（自動填滿剩餘寬度） */}
+        <div
+          data-passthrough
+          data-role="pet-stage-slot"
+          className="relative flex-1 min-w-[280px] h-full min-h-0"
+        >
+          {/* 愛的小屋背景圖層（展開時填滿舞台區，收起時卸載恢復透明穿透） */}
+          <CottageBackground
+            open={cottageOpen}
+            activeObjectId={activeCottageObjectId}
+            onObjectInteract={handleCottageObjectInteract}
+          />
+
+          {/* 小屋背景開關切換按鈕（不加 data-passthrough，透明模式下也能點擊） */}
+          <CottageToggleButton open={cottageOpen} onToggle={toggleCottage} />
+
+          {/* 桌寵本體：固定在舞台右下角；沒碰她一陣子就往下溜出畫面 */}
           <motion.div
-            key="chat-bubble"
-            initial={{ opacity: 0, scale: 0.85, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.9, y: 16 }}
-            transition={{ type: 'spring', damping: 22, stiffness: 280 }}
-            style={{ transformOrigin: '85% 100%' }}
-            className="absolute z-40 right-2 bottom-[calc(var(--pet-h)+14px)] w-[min(440px,calc(100%-16px))] h-[min(560px,calc(100%-var(--pet-h)-24px))]"
+            className={`absolute z-30 right-2 bottom-2 ${autoHide.hidden ? 'pointer-events-none' : ''}`}
+            style={{ width: 'var(--pet-w)', height: 'var(--pet-h)' }}
+            aria-hidden={autoHide.hidden}
+            initial={false}
+            animate={autoHide.hidden ? { y: ['0%', '-6%', '118%'] } : { y: '0%' }}
+            transition={
+              autoHide.hidden
+                ? { duration: 0.75, times: [0, 0.25, 1], ease: ['easeOut', 'easeIn'] }
+                : { type: 'spring', stiffness: 260, damping: 17 }
+            }
           >
-            <ChatInterface
-              className="h-full"
-              onClose={() => setIsChatOpen(false)}
-              messages={chatDisplay}
-              onSendMessage={(text, media) => handleSendMessage(text, { media })}
-              onInterrupt={handleInterrupt}
-              chatStyle={chatStyle}
-              onToggleChatStyle={() => {}}
-              voiceEnabled={voiceEnabled}
-              onToggleVoice={() => setVoiceEnabled(!voiceEnabled)}
-              onClearMessages={() => setMessages(initialMessages())}
-              personality={personality}
-              permanentMemories={memories.filter((m) => m.isPermanent)}
-              currentActivity={currentActivity}
-              isStreamingOrWaiting={isStreamingOrWaiting}
-              voiceInputState={voiceInput.state}
-              voiceInputLevel={voiceInput.level}
-              voiceInputError={voiceInput.error}
-              onToggleVoiceInput={voiceInput.toggle}
-              onCancelVoiceInput={voiceInput.cancel}
-              onDismissVoiceInputError={voiceInput.clearError}
-              voiceHotkey={voiceHotkey}
-            />
-            {/* 漫畫氣泡的尾巴，指向立繪 */}
-            <span
-              className={`absolute -bottom-2 right-24 w-5 h-5 rotate-45 border-r border-b ${
-                chatStyle === 'line' ? 'bg-slate-900 border-[#06C755]/40' : 'bg-slate-900 border-purple-500/40'
-              }`}
+            <PetStage
+              visualMode={appearance.visualMode}
+              customImgUrl={appearance.customImgUrl}
+              petState={pet.state}
+              isTalking={isTalking}
+              speechText={speechBubbleText}
+              showSpeech={!isChatOpen && !settingsOpen}
+              isWatchingScreen={Boolean(currentActivity) && isAutoTracking}
+              isListening={voiceInput.state === 'listening'}
+              onLeftClick={() => {
+                setRadialMenu((m) => ({ ...m, open: false }));
+                setSettingsOpen(false);
+                setIsChatOpen((v) => !v);
+              }}
+              onRightClick={({ x, y }) => setRadialMenu((m) => ({ open: !m.open, x, y }))}
+              onPatStart={() => {
+                pet.startPatting();
+                handlePetHead();
+                void relation.report('pat'); // 摸頭 → 心情變好、好感 +
+              }}
+              onPatEnd={pet.stopPatting}
+              discovery={discovery}
+              isExploring={exploreStatus.state === 'exploring'}
+              onOpenDiscovery={() => discovery && openDiscovery(discovery)}
+              away={busyInfo}
+              onCallBack={() => {
+                void fetch('/api/busy/end', { method: 'POST', headers: { 'X-Gemini-Pet': '1' } })
+                  .then((r) => r.json())
+                  .then(applyBusy)
+                  .catch(() => {});
+              }}
+              onDismissDiscovery={() => {
+                setDiscovery(null);
+                void relation.report('discovery_dismissed'); // 直接關掉 → 有點失落
+              }}
             />
           </motion.div>
-        )}
-      </AnimatePresence>
+        </div>
+
+        {/* 側邊對話視窗：水平並列配置於主立繪右側，不遮擋愛的小屋與立繪 */}
+        <AnimatePresence>
+          {isChatOpen && (
+            <motion.div
+              key="chat-side-panel"
+              role="complementary"
+              aria-label="側邊對話視窗"
+              data-role="chat-side-slot"
+              initial={{ opacity: 0, x: 24, scale: 0.96 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: 20, scale: 0.96 }}
+              transition={{ type: 'spring', damping: 24, stiffness: 280 }}
+              className="relative z-40 shrink-0 w-[340px] max-w-[45%] h-full min-h-0"
+            >
+              <ChatInterface
+                className="h-full"
+                onClose={() => setIsChatOpen(false)}
+                messages={chatDisplay}
+                onSendMessage={(text, media) => handleSendMessage(text, { media })}
+                onInterrupt={handleInterrupt}
+                chatStyle={chatStyle}
+                onToggleChatStyle={() => {}}
+                voiceEnabled={voiceEnabled}
+                onToggleVoice={() => setVoiceEnabled(!voiceEnabled)}
+                onClearMessages={() => setMessages(initialMessages())}
+                personality={personality}
+                permanentMemories={memories.filter((m) => m.isPermanent)}
+                currentActivity={currentActivity}
+                isStreamingOrWaiting={isStreamingOrWaiting}
+                voiceInputState={voiceInput.state}
+                voiceInputLevel={voiceInput.level}
+                voiceInputError={voiceInput.error}
+                onToggleVoiceInput={voiceInput.toggle}
+                onCancelVoiceInput={voiceInput.cancel}
+                onDismissVoiceInputError={voiceInput.clearError}
+                voiceHotkey={voiceHotkey}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
 
       {/* 設定面板（半透明懸浮；關閉時只隱藏，螢幕偵測不會中斷） */}
       <SettingsPanel
@@ -1327,57 +1388,6 @@ export default function App() {
           />
         }
       />
-
-      {/* 桌寵本體：固定在右下角的座標點；沒碰她一陣子就往下溜出畫面 */}
-      <motion.div
-        className={`absolute z-30 right-2 bottom-2 ${autoHide.hidden ? 'pointer-events-none' : ''}`}
-        style={{ width: 'var(--pet-w)', height: 'var(--pet-h)' }}
-        aria-hidden={autoHide.hidden}
-        initial={false}
-        animate={autoHide.hidden ? { y: ['0%', '-6%', '118%'] } : { y: '0%' }}
-        transition={
-          autoHide.hidden
-            ? { duration: 0.75, times: [0, 0.25, 1], ease: ['easeOut', 'easeIn'] }
-            : { type: 'spring', stiffness: 260, damping: 17 }
-        }
-      >
-        <PetStage
-          visualMode={appearance.visualMode}
-          customImgUrl={appearance.customImgUrl}
-          petState={pet.state}
-          isTalking={isTalking}
-          speechText={speechBubbleText}
-          showSpeech={!isChatOpen && !settingsOpen}
-          isWatchingScreen={Boolean(currentActivity) && isAutoTracking}
-          isListening={voiceInput.state === 'listening'}
-          onLeftClick={() => {
-            setRadialMenu((m) => ({ ...m, open: false }));
-            setSettingsOpen(false);
-            setIsChatOpen((v) => !v);
-          }}
-          onRightClick={({ x, y }) => setRadialMenu((m) => ({ open: !m.open, x, y }))}
-          onPatStart={() => {
-            pet.startPatting();
-            handlePetHead();
-            void relation.report('pat'); // 摸頭 → 心情變好、好感 +
-          }}
-          onPatEnd={pet.stopPatting}
-          discovery={discovery}
-          isExploring={exploreStatus.state === 'exploring'}
-          onOpenDiscovery={() => discovery && openDiscovery(discovery)}
-          away={busyInfo}
-          onCallBack={() => {
-            void fetch('/api/busy/end', { method: 'POST', headers: { 'X-Gemini-Pet': '1' } })
-              .then((r) => r.json())
-              .then(applyBusy)
-              .catch(() => {});
-          }}
-          onDismissDiscovery={() => {
-            setDiscovery(null);
-            void relation.report('discovery_dismissed'); // 直接關掉 → 有點失落
-          }}
-        />
-      </motion.div>
 
       {/* 她躲起來時留在角落的呆毛，點一下叫她出來 */}
       <Ahoge visible={autoHide.hidden} onClick={autoHide.wake} />
