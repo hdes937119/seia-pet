@@ -4940,7 +4940,7 @@ async function onCommissionJobDone(c: Commission, j: ProjectJob) {
   if (j.kind === 'accept') {
     afterAcceptJob(c, j);
     if (acc?.status === 'ready' && pid) research.append(pid, 'result', `驗收腳本寫好、鎖住了（${acc.selfCheck || ''}）；寫好時對當時的成品跑：${acc.lastRun ? `${acc.lastRun.pass}/${acc.lastRun.total}` : '—'}`);
-    if (acc?.status === 'ready' && !acc.buildPending && acceptPassed(acc)) await commissionStageDone(c, j);
+    if (acc?.status === 'ready' && !acc.buildPending && acceptPassed(acc) && !acc.baselineSuspect) await commissionStageDone(c, j);
   } else if (j.kind === 'build') {
     if (pid && j.accept) research.append(pid, 'result', `做到驗收通過：獨立重驗 ${j.accept.pass}/${j.accept.total}${j.accept.tampered ? '（助手動過驗收腳本，已換回）' : ''}${j.accept.failing.length ? `；沒過：${j.accept.failing.slice(0, 4).join('；')}` : ''}`.slice(0, 800));
     if (acceptPassed(acc)) {
@@ -5005,7 +5005,9 @@ function acceptanceBlock(c: Commission): string {
       ? commissions.waiting(c)
         ? '→ 等主人看清單。'
         : `→ 主人要改清單${a.note ? `（${a.note.slice(-200)}）` : ''}：照主人的話用 define_acceptance 重寫。`
-      : a.status === 'failed'
+      : a.status === 'ready' && a.baselineSuspect
+        ? `→ ⚠️ 驗收腳本一寫好，現有的成品就 ${r ? `${r.pass}/${r.total}` : ''} 全過了，這個階段等於什麼都還沒做。很可能是驗收測錯對象（例如該測你自己的程式，卻測到工作區裡上一階段的預覽頁）。先檢查：真的已經做好了，就用 stage_report done 交給主人；測錯了，就用 define_acceptance 改清單（改你自己的程式時寫明要測桌寵本身），程式會重寫驗收腳本。\n`
+        : a.status === 'failed'
         ? `→ 工坊寫驗收腳本沒成功：${(a.failReason || '').slice(0, 300)}。想想清單是不是不夠具體，用 define_acceptance 改寫（或 stage_report stuck 問主人）。`
         : a.status === 'ready' && r && r.kind === 'build' && !acceptPassed(a)
           ? `→ 上次做到 ${r.pass}/${r.total}${r.tampered ? '（助手偷改了驗收腳本，已換回原本的）' : ''}。沒過的：\n${r.failing.map((f) => `    ・${f}`).join('\n') || '    （沒有列出）'}\n  驗收輸出最後一段：\n${r.output.slice(-800)}\n  決定下一步：build_stage（帶著你的判斷再做）、define_acceptance（標準不對）、update_plan、或 stage_report stuck 問主人。`

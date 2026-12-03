@@ -59,6 +59,8 @@ export interface Acceptance {
   md5?: string;
   /** 12/3：'self'＝這個階段改的是西雅自己的程式（驗收測 /mnt/self 的副本，不測工作區） */
   target?: 'self';
+  /** 12/3：驗收一寫好、現有的成品就全過（不是第一階段）→ 可能測錯對象，不自動交差，換她確認 */
+  baselineSuspect?: boolean;
   /** 自我檢查的說明（參考答案過了沒） */
   selfCheck?: string;
   failReason?: string;
@@ -246,6 +248,8 @@ const buildMaxTokens = () => Number(process.env.COMMISSION_BUILD_MAX_TOKENS) || 
 const buildTimeoutSec = () => Math.max(300, Number(process.env.COMMISSION_BUILD_TIMEOUT_SEC) || 2400);
 const limitsFor = (kind: ProjectJob['kind']) =>
   kind === 'build' ? { maxTokens: buildMaxTokens(), timeoutSec: buildTimeoutSec() } : { maxTokens: jobMaxTokens(), timeoutSec: jobTimeoutSec() };
+/** 12/3：清單裡出現這些字＝這個階段在改西雅自己的程式（桌寵本身），驗收應該標 target self */
+export const SELF_HINT_RE = /(App\.tsx|main\.js|server\.ts|preload|\/mnt\/self|src\/|桌寵(本身|本體|主視窗|的?視窗|的?介面|的?畫面|的?版面|的?框框)|主視窗|(她|西雅|妳|你)自己的程式)/;
 /** 驗收腳本的輸出：PASS／FAIL 一行一項，最後 RESULT 過/總 */
 export function parseAcceptOutput(text: string, code: number, kind: AcceptRun['kind']): AcceptRun {
   const out = String(text || '');
@@ -304,7 +308,7 @@ export function acceptPrompt(c: Commission, a: Acceptance) {
 這次的工作：**只寫這個階段的驗收腳本，不要做功能本身。**
 西雅和主人說好的「做完的標準」（程式要自動檢查的）：
 ${auto.map((it, i) => `${i + 1}. ${it.text}`).join('\n')}
-${manual.length ? `（下面這些由主人自己看，不用寫進腳本：${manual.map((it) => it.text).join('；')}）\n` : ''}${a.note ? `西雅的補充：${a.note}\n` : ''}
+${manual.length ? `（下面這些由主人自己看，不用寫進腳本：${manual.map((it) => it.text).join('；')}）\n` : ''}${a.note ? `西雅的補充：${a.note}\n` : ''}${a.failReason ? `**上一次寫的驗收腳本被退回，原因：${a.failReason.slice(0, 400)}**——這次一定要改正。\n` : ''}
 要做的：
 1. 在 accept/ 資料夾寫驗收腳本（Node 或 Python 都可以），上面每一條寫成一項（或幾項）測試，照順序編號。
 2. 腳本測的是「環境變數 ACCEPT_TARGET 指定的資料夾」裡的成品（相對於工作區根目錄，也可能是絕對路徑；沒設就是工作區根目錄 .），不要測 accept/ 自己。
@@ -1158,6 +1162,14 @@ ${replies ? `\n## 主人對檢查點的回覆\n${replies}\n` : ''}${
       selfCheck = '專案太大，沒有參考答案（只檢查了腳本跑得起來、格式正確）';
     } else return fail('沒有 accept/reference/ 參考答案，ACCEPT.json 也沒寫 "reference": false');
     if (am.target === 'self' && am.selfMissing) return fail('驗收要測西雅自己的程式（"target": "self"），但這次 /mnt/self 的副本沒有準備好，請再試一次');
+    // 12/3：清單在講改桌寵本身，驗收卻沒標 "target": "self"（會測到工作區的預覽頁）→ 退回一次；第二次還是沒標就放行並記下
+    const st0 = c.stages[job.stage ?? c.stage];
+    const hint = [st0?.title, st0?.goal, ...autoItems(acc).map((i) => i.text)].join(' ');
+    if (am.target !== 'self' && SELF_HINT_RE.test(hint)) {
+      if ((acc.tries || 0) < 1)
+        return fail('這個階段的清單是要改西雅自己的程式（桌寵本身的視窗、版面、App.tsx、main.js…），但 ACCEPT.json 沒有 "target": "self"，驗收會去測工作區裡的預覽頁。請加上 "target": "self"，腳本把 ACCEPT_TARGET 當成桌寵專案根目錄來測（例如 ACCEPT_TARGET/src/App.tsx、ACCEPT_TARGET/main.js），參考答案也照這個結構。如果這個階段真的只是做工作區裡的預覽，不改桌寵，就在 STEP_RESULT.md 寫明。');
+      log(`[委託] 「${c.title}」⚠️ 清單看起來要改她自己的程式，但驗收還是沒標 target self（第二次，放行）`);
+    }
     acc.run = am.cmd.slice(0, 300);
     acc.target = am.target;
     acc.md5 = saveLock(c);
@@ -1167,6 +1179,9 @@ ${replies ? `\n## 主人對檢查點的回覆\n${replies}\n` : ''}${
     acc.lastRun = now;
     // 現在的工作區已經全過（例如之前就做好了）→ 不用再做
     acc.buildPending = !(now.pass === now.total && am.now.code === 0);
+    // 12/3：不是第一階段卻一寫好就全過 → 很可能測到上一階段的東西（測錯對象），不自動交差，換她確認
+    acc.baselineSuspect = !acc.buildPending && (job.stage ?? c.stage) > 0 ? true : undefined;
+    if (acc.baselineSuspect) log(`[委託] 「${c.title}」⚠️ 第 ${(job.stage ?? c.stage) + 1} 階段的驗收一寫好現有的成品就全過，可能測錯對象，先不自動交，換她確認`);
     acc.updatedAt = Date.now();
     job.accept = now;
     log(`[委託] 「${c.title}」驗收腳本鎖好了（${selfCheck}；現在的工作區 ${now.pass}/${now.total}）`);
