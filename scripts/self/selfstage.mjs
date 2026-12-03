@@ -2,10 +2,9 @@
 //
 //   node selfstage.mjs copy  <真的專案（唯讀）> <stage 資料夾>
 //       把專案複製成兩份：base（開工時的原本，不給動）、cur（給助手改，掛到 /mnt/self），記下 base 的 md5。
-//   node selfstage.mjs check <stage 資料夾> <tsc.js>
-//       比對 cur 和 base，印出改了什麼，並檢查：
-//       1. 型別檢查 tsc --noEmit：只看「這次新多出來的錯誤」（原本就有的舊錯誤不算；原本的結果依內容快取）
-//       2. 她寫的測試 .seia-selftest/run.sh（結束碼 0 才算過；沒寫＝沒有測試）
+//   node selfstage.mjs check <stage 資料夾>
+//       比對 cur 和 base，印出改了什麼；系統語法檢查（node --check、JSON 解析）；跑她寫的測試 .seia-selftest/run.sh
+//       （結束碼 0 才算過；沒寫＝沒有測試）。型別檢查在 Windows 那邊做（server/selfReview.ts）。
 //
 // 跳過的路徑由環境變數 SELF_SKIP_RE_B64（base64 的正規表達式）決定，跟 server/selfAccess.ts 的 SELF_SKIP 一樣。
 // 輸出（給桌寵解析）：===SEIA:SELFCHG <路徑b64> <內容b64>、===SEIA:SELFDEL <路徑b64>、===SEIA:SELFBASE <路徑b64> <md5>、
@@ -86,12 +85,11 @@ if (MODE === 'copy') {
 }
 
 if (MODE !== 'check') {
-  console.log('用法：copy <live> <stage> | check <stage> <tsc.js>');
+  console.log('用法：copy <live> <stage> | check <stage>');
   process.exit(2);
 }
 
 const SB = A;
-const TSC = B;
 const CUR = path.join(SB, 'cur');
 const BASE = path.join(SB, 'base');
 const META = path.join(SB, 'meta');
@@ -113,7 +111,7 @@ for (const [p, h] of cur) {
 }
 for (const p of baseMan.keys()) if (!cur.has(p)) deleted.push(p);
 
-const sum = { changed, added, deleted, tsc: 'skip', tscNew: [], test: 'skip', testTail: '', why: '' };
+const sum = { changed, added, deleted, test: 'skip', testTail: '', why: '', syntax: [] };
 const total = changed.length + added.length + deleted.length;
 
 for (const p of [...changed, ...added]) console.log(`===SEIA:SELFCHG ${b64(p)} ${fs.readFileSync(curFiles.get(p)).toString('base64')}`);
@@ -134,59 +132,24 @@ if (total && fs.existsSync(testRoot)) {
 }
 
 const tail = (s, n = 1500) => String(s || '').slice(-n);
-const ERR = /^(.+?)\(\d+,\d+\): error (TS\d+): (.*)$/;
-function tscErrors(dir) {
-  const r = spawnSync(process.execPath, [TSC, '--noEmit', '-p', '.'], { cwd: dir, encoding: 'utf8', timeout: 420_000, maxBuffer: 64 * 1024 * 1024 });
-  if (r.error) return { ok: false, err: String(r.error.message || r.error), list: [] };
-  const list = String(r.stdout || '')
-    .split(/\r?\n/)
-    .map((l) => ERR.exec(l))
-    .filter(Boolean)
-    .map((m) => `${m[1]}｜${m[2]}｜${m[3]}`);
-  // 結束碼不是 0 卻抓不到錯誤格式（例如設定檔壞了）也算失敗
-  const odd = r.status !== 0 && !list.length ? tail(r.stdout || r.stderr, 600) : '';
-  return { ok: true, list, odd };
+// 12/3：系統自己做的語法檢查（不只靠她寫的測試）：改過的 .js／.cjs／.mjs 跑 node --check，.json 要能解析
+// （型別檢查在 Windows 那邊做：專案的 TypeScript 7 只裝了 Windows 版，見 server/selfReview.ts）
+sum.syntax = [];
+for (const p of [...changed, ...added]) {
+  const f = curFiles.get(p);
+  if (/\.(c|m)?js$/i.test(p)) {
+    const r = spawnSync(process.execPath, ['--check', f], { cwd: CUR, encoding: 'utf8', timeout: 60_000 });
+    if (r.status !== 0) sum.syntax.push(`${p}：${tail(`${r.stderr || ''}${r.stdout || ''}`, 600).trim()}`);
+  } else if (/\.json$/i.test(p)) {
+    try {
+      JSON.parse(fs.readFileSync(f, 'utf8'));
+    } catch (e) {
+      sum.syntax.push(`${p}：JSON 解析失敗：${String(e?.message || e).slice(0, 300)}`);
+    }
+  }
 }
 
 if (total) {
-  // 1. 型別檢查（有動到程式或設定才跑）
-  const code = [...changed, ...added, ...deleted].some((p) => /\.(ts|tsx|js|jsx|mjs|cjs|json)$/i.test(p));
-  if (code && TSC && fs.existsSync(TSC)) {
-    const key = md5(fs.readFileSync(path.join(META, 'base.json')));
-    const cache = path.join(META, `tsc-${key}.json`);
-    let baseList = null;
-    try {
-      baseList = JSON.parse(fs.readFileSync(cache, 'utf8'));
-    } catch {
-      const b0 = tscErrors(BASE);
-      if (b0.ok) {
-        baseList = b0.list;
-        try {
-          fs.writeFileSync(cache, JSON.stringify(baseList));
-        } catch {}
-      }
-    }
-    const c = tscErrors(CUR);
-    if (!c.ok || baseList === null) {
-      sum.tsc = 'fail';
-      sum.tscNew = [`型別檢查跑不起來：${c.err || '原本的版本也跑不起來'}`];
-    } else {
-      const left = new Map();
-      for (const k of baseList) left.set(k, (left.get(k) || 0) + 1);
-      const fresh = [];
-      for (const k of c.list) {
-        const n = left.get(k) || 0;
-        if (n > 0) left.set(k, n - 1);
-        else fresh.push(k);
-      }
-      if (c.odd) fresh.push(`tsc 結束碼不是 0，但沒有一般的錯誤格式：${c.odd}`);
-      sum.tsc = fresh.length ? 'fail' : 'pass';
-      sum.tscNew = fresh.slice(0, 30);
-    }
-  } else if (code) {
-    sum.tsc = 'fail';
-    sum.tscNew = ['找不到 typescript（node_modules/typescript/lib/tsc.js）'];
-  }
   // 2. 她寫的測試
   const run = path.join(testRoot, 'run.sh');
   if (!fs.existsSync(run)) sum.test = 'none';

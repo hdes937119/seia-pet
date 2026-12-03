@@ -4942,6 +4942,24 @@ async function onCommissionJobDone(c: Commission, j: ProjectJob) {
     if (acc?.status === 'ready' && pid) research.append(pid, 'result', `驗收腳本寫好、鎖住了（${acc.selfCheck || ''}）；寫好時對當時的成品跑：${acc.lastRun ? `${acc.lastRun.pass}/${acc.lastRun.total}` : '—'}`);
     if (acc?.status === 'ready' && !acc.buildPending && acceptPassed(acc) && !acc.baselineSuspect) await commissionStageDone(c, j);
   } else if (j.kind === 'build') {
+    // 12/3：改她自己程式的階段：看這件工作的改動有沒有真的過了「改自己」那關（進待審區或已套用）
+    if (acc?.target === 'self') {
+      const ev = selfReview
+        .recent(30)
+        .filter((e) => e.title.includes(`委託「${c.title}」`) && e.at >= j.at)
+        .pop();
+      acc.selfGate = !ev ? 'none' : ['pending', 'applied', 'own'].includes(ev.kind) ? 'ok' : 'rejected';
+      acc.selfGateReason = !ev
+        ? '驗收過了，但這件工作沒有改到你自己的程式（改動要做在 /mnt/self；只改工作區不會套用到桌寵上）'
+        : acc.selfGate === 'rejected'
+          ? `改動沒有通過「改自己」那關，沒有套用：${String(ev.reason || '').slice(0, 600)}`
+          : undefined;
+      commissions.save();
+      if (acc.selfGate !== 'ok') {
+        console.log(`[委託] 「${c.title}」驗收過了，但改她自己程式的部分${acc.selfGate === 'none' ? '沒有改動' : '被擋下'}，這個階段還不算做完`);
+        if (pid) research.append(pid, 'result', `第 ${(j.stage ?? c.stage) + 1} 階段：委託驗收過了，但${acc.selfGateReason}`);
+      }
+    }
     if (pid && j.accept) research.append(pid, 'result', `做到驗收通過：獨立重驗 ${j.accept.pass}/${j.accept.total}${j.accept.tampered ? '（助手動過驗收腳本，已換回）' : ''}${j.accept.failing.length ? `；沒過：${j.accept.failing.slice(0, 4).join('；')}` : ''}`.slice(0, 800));
     if (acceptPassed(acc)) {
       if (commissions.pickPage(c)) await commissionPlaytest(c, j);
@@ -5005,6 +5023,8 @@ function acceptanceBlock(c: Commission): string {
       ? commissions.waiting(c)
         ? '→ 等主人看清單。'
         : `→ 主人要改清單${a.note ? `（${a.note.slice(-200)}）` : ''}：照主人的話用 define_acceptance 重寫。`
+      : a.status === 'ready' && a.target === 'self' && a.selfGate && a.selfGate !== 'ok'
+        ? `→ ⚠️ 委託驗收過了，但${a.selfGateReason || '改動沒有套用到你自己的程式'}。這個階段還不算做完：看原因修好，用 build_stage 帶著原因再做一次（不用改驗收清單）。\n`
       : a.status === 'ready' && a.baselineSuspect
         ? `→ ⚠️ 驗收腳本一寫好，現有的成品就 ${r ? `${r.pass}/${r.total}` : ''} 全過了，這個階段等於什麼都還沒做。很可能是驗收測錯對象（例如該測你自己的程式，卻測到工作區裡上一階段的預覽頁）。先檢查：真的已經做好了，就用 stage_report done 交給主人；測錯了，就用 define_acceptance 改清單（改你自己的程式時寫明要測桌寵本身），程式會重寫驗收腳本。\n`
         : a.status === 'failed'

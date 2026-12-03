@@ -52,6 +52,8 @@ export interface Candidate {
   test: 'pass' | 'fail' | 'none' | 'skip';
   testTail: string;
   why: string;
+  /** 12/3：系統的語法檢查（node --check、JSON 解析）沒過的檔案和原因 */
+  syntax: string[];
 }
 export type ReviewStatus = 'pending' | 'applied' | 'changes' | 'rejected' | 'stale';
 export interface ReviewMeta {
@@ -67,6 +69,8 @@ export interface ReviewMeta {
   testTail: string;
   why: string;
   tsc: { status: 'pass' | 'fail' | 'skip'; fresh: string[]; note?: string };
+  /** 12/3：沒收的原因（rejected／stale 也會留下改動，方便查） */
+  reason?: string;
   decidedAt?: number;
   note?: string;
 }
@@ -82,7 +86,7 @@ export interface ReviewEvent {
 /** 解析工坊印回來的改動（selfstage.mjs check） */
 export function parseSelfStage(stdout: string, id: string, title: string): Candidate | null {
   const dec = (s: string) => Buffer.from(String(s || '').trim(), 'base64');
-  const c: Candidate = { id, title, at: Date.now(), changed: [], added: [], deleted: [], files: new Map(), base: {}, tests: [], test: 'skip', testTail: '', why: '' };
+  const c: Candidate = { id, title, at: Date.now(), changed: [], added: [], deleted: [], files: new Map(), base: {}, tests: [], test: 'skip', testTail: '', why: '', syntax: [] };
   let sum: any = null;
   for (const line of String(stdout).split(/\r?\n/)) {
     if (!line.startsWith('===SEIA:SELF')) continue;
@@ -112,6 +116,7 @@ export function parseSelfStage(stdout: string, id: string, title: string): Candi
   c.test = ['pass', 'fail', 'none', 'skip'].includes(sum.test) ? sum.test : 'fail';
   c.testTail = String(sum.testTail || '').slice(-1500);
   c.why = String(sum.why || '').slice(0, 3000);
+  c.syntax = Array.isArray(sum.syntax) ? sum.syntax.map((s: any) => String(s).slice(0, 700)).slice(0, 10) : [];
   // 印回來的內容要對得上清單
   for (const p of [...c.changed, ...c.added]) if (!c.files.has(p)) return { ...c, test: 'fail', testTail: `（工坊沒有把 ${p} 的內容印回來，可能太大）` };
   return c;
@@ -299,31 +304,8 @@ export function createSelfReview(o: {
     return e;
   }
 
-  /** 工坊做完：檢查、分類（不收／直接套用／等審查）。有套用就回傳 SelfEdit */
-  async function handle(c: Candidate): Promise<SelfEdit | null> {
-    const all = [...c.changed, ...c.added, ...c.deleted];
-    if (!all.length) return null;
-    const reject = (kind: ReviewEvent['kind'], reason: string) => {
-      event({ id: c.id, title: c.title, kind, files: all, reason });
-      log(`[改自己] 「${c.title}」的改動沒有套用：${reason.slice(0, 300)}`);
-      return null;
-    };
-    const stale = conflicts(c, c.files);
-    if (stale.length) return reject('stale', `你改的時候，這些檔案在桌寵這邊也被改過了：${stale.slice(0, 6).join('、')}。照現在的版本重做一次。`);
-    const busyFiles = new Set(pending().flatMap((m) => [...m.changed, ...m.added, ...m.deleted]));
-    const clash = all.filter((p) => busyFiles.has(p));
-    if (clash.length) return reject('rejected', `這些檔案還有一份改動在等審查，先不要再改：${clash.slice(0, 6).join('、')}`);
-    if (c.test === 'none') return reject('rejected', '沒有寫測試（/mnt/self/.seia-selftest/run.sh），所以不收。');
-    if (c.test !== 'pass') return reject('rejected', `你寫的測試沒過：${c.testTail.slice(-600) || '（沒有輸出）'}`);
-    const tsc = await typecheck(c, c.files);
-    if (tsc.status === 'fail') return reject('rejected', `型別檢查多了新的錯誤：\n${tsc.fresh.slice(0, 8).join('\n')}`);
-    if (all.every((p) => OWN_RE.test(p))) {
-      const e = apply(c.id, c.title, c, c.files);
-      event({ id: c.id, title: c.title, kind: 'own', files: all, reason: manualHint(c.tests.find((t) => t.path === `${TEST_DIR}/MANUAL.md`)?.data) });
-      await o.onApplied(e);
-      return e;
-    }
-    // 核心：存起來等審查
+  /** 把這份改動存到 data/self-review/<id>/（待審的、沒收的都存，沒收的方便事後查原因） */
+  function store(c: Candidate, status: ReviewStatus, tsc: ReviewMeta['tsc'], reason?: string) {
     const d = path.join(dir, c.id);
     fs.rmSync(d, { recursive: true, force: true });
     for (const [p, data] of c.files) {
@@ -336,7 +318,50 @@ export function createSelfReview(o: {
       fs.mkdirSync(path.dirname(f), { recursive: true });
       fs.writeFileSync(f, t.data);
     }
-    writeMeta({ id: c.id, title: c.title, at: c.at, status: 'pending', changed: c.changed, added: c.added, deleted: c.deleted, base: c.base, test: c.test, testTail: c.testTail, why: c.why, tsc });
+    writeMeta({ id: c.id, title: c.title, at: c.at, status, changed: c.changed, added: c.added, deleted: c.deleted, base: c.base, test: c.test, testTail: c.testTail, why: c.why, tsc, reason });
+    // 沒收的只留最近 15 份
+    try {
+      const old = list()
+        .filter((m) => m.status === 'rejected' || m.status === 'stale')
+        .sort((a, b) => a.at - b.at);
+      for (const m of old.slice(0, Math.max(0, old.length - 15))) fs.rmSync(path.join(dir, m.id), { recursive: true, force: true });
+    } catch {
+      // 清不掉沒關係
+    }
+  }
+
+  /** 工坊做完：檢查、分類（不收／直接套用／等審查）。有套用就回傳 SelfEdit */
+  async function handle(c: Candidate): Promise<SelfEdit | null> {
+    const all = [...c.changed, ...c.added, ...c.deleted];
+    if (!all.length) return null;
+    const reject = (kind: ReviewEvent['kind'], reason: string, tsc: ReviewMeta['tsc'] = { status: 'skip', fresh: [] }) => {
+      event({ id: c.id, title: c.title, kind, files: all, reason });
+      log(`[改自己] 「${c.title}」的改動沒有套用：${reason.slice(0, 300)}（改動留在 data/self-review/${c.id}/）`);
+      try {
+        store(c, kind === 'stale' ? 'stale' : 'rejected', tsc, reason);
+      } catch (err: any) {
+        log(`[改自己] ⚠️ 存不下沒收的改動：${err?.message}`);
+      }
+      return null;
+    };
+    const stale = conflicts(c, c.files);
+    if (stale.length) return reject('stale', `你改的時候，這些檔案在桌寵這邊也被改過了：${stale.slice(0, 6).join('、')}。照現在的版本重做一次。`);
+    const busyFiles = new Set(pending().flatMap((m) => [...m.changed, ...m.added, ...m.deleted]));
+    const clash = all.filter((p) => busyFiles.has(p));
+    if (clash.length) return reject('rejected', `這些檔案還有一份改動在等審查，先不要再改：${clash.slice(0, 6).join('、')}`);
+    if (c.syntax.length) return reject('rejected', `語法檢查沒過（系統用 node --check／JSON 解析檢查的）：\n${c.syntax.slice(0, 5).join('\n')}`);
+    if (c.test === 'none') return reject('rejected', '沒有寫測試（/mnt/self/.seia-selftest/run.sh），所以不收。');
+    if (c.test !== 'pass') return reject('rejected', `你寫的測試沒過：${c.testTail.slice(-600) || '（沒有輸出）'}`);
+    const tsc = await typecheck(c, c.files);
+    if (tsc.status === 'fail') return reject('rejected', `型別檢查多了新的錯誤：\n${tsc.fresh.slice(0, 8).join('\n')}`, tsc);
+    if (all.every((p) => OWN_RE.test(p))) {
+      const e = apply(c.id, c.title, c, c.files);
+      event({ id: c.id, title: c.title, kind: 'own', files: all, reason: manualHint(c.tests.find((t) => t.path === `${TEST_DIR}/MANUAL.md`)?.data) });
+      await o.onApplied(e);
+      return e;
+    }
+    // 核心：存起來等審查
+    store(c, 'pending', tsc);
     event({ id: c.id, title: c.title, kind: 'pending', files: all });
     log(`[改自己] 「${c.title}」動到核心程式（${all.filter((p) => !OWN_RE.test(p)).slice(0, 6).join('、')}），放進待審區 data/self-review/${c.id}/`);
     o.notify?.(`西雅改了自己的核心程式「${c.title}」（${all.length} 個檔案），檢查都過了，在等審查。開 Claude 的對話說「審查」就可以。`);

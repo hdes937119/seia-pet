@@ -61,6 +61,9 @@ export interface Acceptance {
   target?: 'self';
   /** 12/3：驗收一寫好、現有的成品就全過（不是第一階段）→ 可能測錯對象，不自動交差，換她確認 */
   baselineSuspect?: boolean;
+  /** 12/3：target self 的階段，做完後她的改動有沒有真的過了「改自己」那關（ok＝進待審區或已套用；rejected＝被擋；none＝沒改到她的程式） */
+  selfGate?: 'ok' | 'rejected' | 'none';
+  selfGateReason?: string;
   /** 自我檢查的說明（參考答案過了沒） */
   selfCheck?: string;
   failReason?: string;
@@ -78,6 +81,8 @@ export const manualItems = (a?: Acceptance) => (a?.items || []).filter((i) => !i
 export function acceptPassed(a?: Acceptance): boolean {
   if (!a) return false;
   if (!autoItems(a).length) return a.status === 'ready';
+  // 12/3：改她自己程式的階段，改動被擋下或根本沒改到 → 不算做完
+  if (a.target === 'self' && a.selfGate && a.selfGate !== 'ok') return false;
   const r = a.lastRun;
   return Boolean(a.status === 'ready' && r && !r.tampered && r.total > 0 && r.pass === r.total && r.code === 0);
 }
