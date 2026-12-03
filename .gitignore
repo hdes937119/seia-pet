@@ -45,3 +45,5 @@ persona/*
 # Google 雲端硬碟電腦版備份這個資料夾時的暫存（11/21：會讓畫面一直重新整理、可能有好幾 GB，絕對不要提交）
 .tmp.driveupload/
 .tmp.drivedownload/
+# 整理時暫放、確認後刪除
+_to_delete/
