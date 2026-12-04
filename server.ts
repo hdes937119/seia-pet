@@ -1838,6 +1838,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     workshop.markToldIfMentioned(cleanText);
     startWorkFromChat(fullText, 'desktop');
     handleCommissionMarkers(fullText, String(lastUserText), 'desktop');
+    forwardCommissionWords(String(lastUserText), cleanText, deskToolTrack, 'desktop', recentForTools);
     threads.afterReply(cleanText);
     reflectThreads(
       [
@@ -3998,6 +3999,31 @@ const SELECT_RE = /選|就要|我要|決定|就用|就這|第.個|^[\s0-9A-Za-z�
 /** 聊天時她可以用的工具（server/chatTools.ts 的宣告），在這裡真的執行 */
 /** 11/9「說了沒做」：記下這一輪工具的成敗；她說「放進去了／傳過去了」但這輪沒有成功的工具 → log＋下一則提醒她更正 */
 const TOOL_FAIL_RE = /^(沒成功|沒申請成|讀不到|行動提案檢查沒過|工坊現在不能|實驗室現在不能|畫室現在不能|沒有這個工具|現在沒有)|檢查沒過|失敗/;
+/**
+ * 12/4：主人在聊天（桌面、LINE）交代委託的事，她答應了卻沒用委託工具記下來 → 委託那邊看不到、不會動。
+ * 這裡補上：主人的話像是在交代某個委託（點名委託，或她的回覆提到那個委託），而且這一輪沒用 reply_commission／create_commission，
+ * 就把主人的原話記成那個委託的意見（跟面板一樣），她下一輪委託就會看到。
+ */
+const COMMISSION_ORDER_RE = /(做|改|加|修|開工|執行|繼續|往下|下一步|先|不要|別|停|照|弄|處理|調整|換|重做|動手|開始|同意|可以)/;
+const ACCEPT_REPLY_RE = /(好呀|好喔|好的|好啦|好！|好，|沒問題|收到|我來|馬上|這就|開始|去做|處理|交給我|包在)/;
+function forwardCommissionWords(userText: string, reply: string, track: Array<{ name: string; ok: boolean }>, via: string, recent = '') {
+  try {
+    const ut = cleanReply(String(userText || '')).replace(/\s+/g, ' ').trim();
+    if (ut.length < 4 || !COMMISSION_ORDER_RE.test(ut)) return;
+    if (track.some((t) => t.name === 'reply_commission' || t.name === 'create_commission')) return;
+    const rp = cleanReply(String(reply || ''));
+    // 點名委託（主人的話或她的回覆）；都沒點名時，看最近幾句對話在講哪個委託，而且她的回覆像是答應要做
+    const c = commissions.mentioned(ut) || commissions.mentioned(rp) || (ACCEPT_REPLY_RE.test(rp) ? commissions.mentioned(String(recent || '').slice(-1500)) : undefined);
+    if (!c || !['active', 'review', 'paused'].includes(c.status)) return;
+    const last = c.feedback[c.feedback.length - 1];
+    if (last && Date.now() - last.at < 2 * 60_000 && (last.raw === ut || last.text.includes(ut.slice(0, 40)))) return;
+    commissions.addFeedback(c, `（主人在聊天說的）${ut.slice(0, 500)}`, via, ut.slice(0, 600));
+    console.log(`[委託] 「${c.title}」主人在聊天交代的話，她沒有記進委託 → 程式補記成委託意見`);
+    kickCommissions();
+  } catch (err: any) {
+    console.warn(`[委託] 補記聊天的話失敗：${err?.message}`);
+  }
+}
 function trackTools(run: ToolRunner, track: Array<{ name: string; ok: boolean }>): ToolRunner {
   return async (name, args) => {
     lastToolUseAt = Date.now();
@@ -7636,6 +7662,7 @@ async function replyOnLine(cfg: LineConfig, batch: LineBatch) {
       checkPromise(extractKeywords(raw).cleanText, lineToolTrack, 'line', userText, recentLine);
       checkLeave(extractKeywords(raw).cleanText, lineToolTrack, 'line', recentLine);
       markStudiesTold(extractKeywords(raw).cleanText);
+      forwardCommissionWords(userText, extractKeywords(raw).cleanText, lineToolTrack, 'line', recentLine);
       lineToolCalls = r.calls;
     } else {
       const { response } = await generateSmartContent(ai, contents, { systemInstruction: lineSystemInstruction, temperature: 0.9 }, lineModel);
