@@ -5032,7 +5032,23 @@ function acceptanceBlock(c: Commission): string {
         : a.status === 'ready' && r && r.kind === 'build' && !acceptPassed(a)
           ? `→ 上次做到 ${r.pass}/${r.total}${r.tampered ? '（助手偷改了驗收腳本，已換回原本的）' : ''}。沒過的：\n${r.failing.map((f) => `    ・${f}`).join('\n') || '    （沒有列出）'}\n  驗收輸出最後一段：\n${r.output.slice(-800)}\n  決定下一步：build_stage（帶著你的判斷再做）、define_acceptance（標準不對）、update_plan、或 stage_report stuck 問主人。`
           : '';
-  return `這個階段的驗收清單（${commissions.acceptLine(a)}）：\n${list}\n${a.selfCheck ? `腳本自我檢查：${a.selfCheck}\n` : ''}${tail}\n`;
+  return `這個階段的驗收清單（${commissions.acceptLine(a)}）：\n${list}\n${a.selfCheck ? `腳本自我檢查：${a.selfCheck}\n` : ''}${tail}\n${commissionSelfNote(c)}`;
+}
+
+/** 12/4：這個委託改她自己程式的結果（等審查、審查通過套用了、被擋的原因）——以這裡為準，不要憑筆記裡的舊印象 */
+function commissionSelfNote(c: Commission, now = Date.now()): string {
+  const mine = (t: string) => t.includes(`委託「${c.title}」`);
+  const ev = selfReview
+    .recent(60)
+    .filter((e) => mine(e.title) && now - e.at < 7 * 24 * 3_600_000)
+    .slice(-5);
+  const wait = selfReview.pending().filter((m) => mine(m.title));
+  if (!ev.length && !wait.length) return '';
+  const label: Record<string, string> = { pending: '放進待審區', rejected: '被擋下、沒有套用', stale: '版本對不上、沒有套用', applied: '審查通過、已經套用到桌寵上', changes: '審查要你修改', own: '檢查過、已經套用' };
+  const when = (ms: number) => new Date(ms).toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return `這個委託改你自己程式的紀錄（程式記的；筆記裡的舊印象如果不一樣，以這裡為準）：\n${ev
+    .map((e) => `  ・${when(e.at)} ${label[e.kind] || e.kind}（${e.files.slice(0, 5).join('、')}）${e.reason && e.kind !== 'applied' && e.kind !== 'own' ? `：${e.reason.slice(0, 200)}` : ''}`)
+    .join('\n')}${wait.length ? `\n  現在有 ${wait.length} 份在等主人請 Claude 審查，審查完才會繼續。` : ''}\n`;
 }
 
 /** 卡住的報告（她沒填 outcome 時的備援判斷） */
