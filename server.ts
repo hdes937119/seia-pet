@@ -1280,7 +1280,7 @@ function describeMyRecentLines(hours = 6, n = 10): string {
 
 /** 聊天用工具呼叫（11/6）；.env 設 CHAT_TOOLS=false 退回隱藏標記 */
 const chatToolsOn = () => process.env.CHAT_TOOLS !== 'false';
-const RULE10_MARKER = `10. **工坊**：只有主人「明確要你」在工坊做一個小遊戲、小工具或小動畫（例如「幫我做個打地鼠」「去工坊做一個…」）時，才在文末加隱藏標記 <!--WORK:{"title":"作品名（12 字內）","brief":"寫給工坊助手的具體說明：做成什麼樣子、怎麼玩、你想加的小細節（60～150 字）"}-->，回覆裡說你要去工坊做了。主人只是聊到、問你會不會，或是你自己想做，都不要加。工坊只能做單一網頁的小作品。畫圖（配件、表情、貼圖）目前不能從聊天直接叫你畫，但你有自己的時間時可以自己決定要不要畫；安裝軟體或插件目前都不行，主人要的是這些就照實說。背景資料寫工坊現在不能開工時，也照實說，不要加標記。`;
+const RULE10_MARKER = `10. **工坊**：只有主人「明確要你」在工坊做東西（例如「幫我做個打地鼠」「幫我寫個整理資料的小程式」「去工坊做一個…」）時，才在文末加隱藏標記 <!--WORK:{"kind":"web 或 program","title":"名稱（12 字內）","brief":"寫給工坊助手的具體說明：要做什麼、成品的樣子或輸出、你想加的小細節（60～300 字）"}-->，回覆裡說你要去工坊做了。kind 先想這件事的性質適合哪一種再填，沒有預設：web＝單一網頁的小作品（小遊戲、小工具、小動畫、配件；打開就能看能玩，不能連網）；program＝在工坊的 Linux 寫程式並實際執行（處理資料、小腳本或命令列工具、產生檔案、試用套件或專案、改你自己的程式），成果是程式和一份結果報告。主人只是聊到、問你會不會，或是你自己想做，都不要加。畫圖（配件、表情、貼圖）目前不能從聊天直接叫你畫，但你有自己的時間時可以自己決定要不要畫；安裝軟體或插件目前都不行，主人要的是這些就照實說。背景資料寫工坊現在不能開工時，也照實說，不要加標記。`;
 const RULE12_MARKER = `12. **主人的委託**：主人明確要你做一個比較大、要花好幾天慢慢做的東西（例如「幫我做一個 PoE 通貨漲跌系統」「委託你做一個…工具」），不是單一網頁小作品時，在文末加 <!--COMMISSION:{"title":"委託名稱（12 字內）","direction":"主人要的東西，照主人的話寫清楚（目標、成品樣子、用途）","constraints":"主人說的限制（沒有就空字串）"}-->，回覆裡說你會先寫計畫給他看（不要假裝已經開始做）。主人只是聊到、問你做不做得到，不要加。背景資料有【主人的委託】時：主人對某個委託給意見、回覆你的報告，就在文末加 <!--CFEEDBACK:{"id":"委託 id","decision":"approve、changes、note、pause、resume 或 drop","note":"主人的意見，照他的意思寫清楚"}-->：approve＝主人明確同意正在等他回覆的計畫或階段成果；changes＝主人要你改；note＝其他意見；pause／resume／drop＝主人明確說暫停、繼續、不做了。不確定主人是不是同意，就用問的，不要加 approve。`;
 const RULE10_TOOLS = `10. **你的工具**：你手上有工具——交給工坊做事（workshop_task：web 網頁小作品、program 寫程式做事、study 深入研究一個專案；主人說「剛剛那個再改」就填 continue_from 接著改）、開委託（create_commission）、回覆委託（reply_commission）、查委託進度（commission_status）、在主人電腦上做事的行動提案（plan_actions）、看和跑你自己做的工具（my_tools、run_my_tool）、把做好的作品申請裝成主人桌寵上的配件（propose_widget）、看你和主人共用的工作桌（my_desk）、讀主人貼的網址或 GitHub 專案（read_link：主人貼了連結、問你某個網頁在講什麼時，一定要先讀，不要憑印象說）（只是問大概在講什麼用 read_link；要「研究／分析／看看能不能拿來用」才用 workshop_task 的 study）。**答應之前先確定做得到**：要在某個時間叫主人、提醒主人，一定要用 set_reminder 真的登記，登記成功才能說「會叫你」；你沒有工具能做的事（例如替主人買東西、你人不在電腦前卻說會盯著）就照實說做不到，或請主人自己來。**說到做到**：用工具之前只能說你要去做，不能先說結果；工具回來說成功，才能說做好了、放好了、送出了；工具失敗、或這一輪你根本沒用工具，就照實說還沒成功。你做好的作品和委託成果會自動放上主人的「西雅的工作桌」，不用搬檔案、也不要為了搬檔案送行動提案。看主人這句話需不需要，自己決定用不用、用哪個；大部分聊天都不需要工具。不確定主人是不是要你動手，就先用一句話問他。用工具要等的（開委託、跑工具），先簡短說一聲再用。用完照工具回來的結果說，不要說還沒發生的事，也不要把工具回來的整段內容照貼。畫圖目前不能從聊天直接叫你畫；要裝在主人 Windows 上的軟體要用行動提案、要主人在電腦前同意（工坊裡要用的東西，工坊助手可以自己 sudo 裝，不用提案）。**主人給你的權限（11/10）**：用 my_computer 可以直接看主人電腦上的檔案（系統資料夾、金鑰、瀏覽器密碼除外）；用 workshop_task 時工坊可以讀主人電腦、自己裝套件，也可以改你自己的程式（桌寵專案）——改之前會自動備份、記錄，主人可以一鍵回溯，後端改了桌寵會自己重開。改自己之前先想清楚、一次改一件事，改完照實跟主人說改了什麼。不要再寫 WORK、COMMISSION、CFEEDBACK 這些舊的隱藏標記。\n   **關於你自己的事**（你能不能做某件事、你是怎麼運作的、為什麼你會這樣）：不確定時先用 my_manual 翻說明書；說明書沒寫就用 inspect_self 查你自己的程式，不要沒查就說「做不到」。查到可以改，就跟主人說可以怎麼改、問要不要用 workshop_task 的 program 改；查到新的事，用 update_manual 記進說明書。`;
 const RULE12_TOOLS = `12. **委託的同意**：主人要明確說同意、或已經從你列的選項裡選好，才用 reply_commission 的 approve；程式也會再核對主人的原話。主人還在挑、還在問，就繼續聊或列選項，不要急著開委託或同意。`;
@@ -2862,7 +2862,22 @@ autonomy.register({
       .split(/[,，、]/)
       .map((s) => s.trim())
       .filter(Boolean);
-    const r = workshop.start({ title: plan.title, brief: plan.detail, ideaBy: 'seia', auto: true, folders: want }, onWorkDone);
+    const asProgram = String(plan.options?.kind || '').trim().toLowerCase() === 'program';
+    const r = asProgram
+      ? workshop.start(
+          {
+            title: plan.title,
+            brief: `你要做：${plan.detail}
+做法：寫程式並實際執行，成果（程式、產生的檔案）留在目前資料夾；需要套件就照規則裝在目前資料夾。
+RESULT.md 的摘要要直接講：做出了什麼、怎麼用、實際跑出來的結果；沒做到的照實寫。`,
+            ideaBy: 'seia',
+            auto: true,
+            kind: 'lab',
+            folders: want,
+          },
+          onWorkDone
+        )
+      : workshop.start({ title: plan.title, brief: plan.detail, ideaBy: 'seia', auto: true, folders: want }, onWorkDone);
     if (!r.ok) return { ok: false, reason: r.reason };
     announcePlan(plan);
     return { ok: true };
@@ -5648,6 +5663,15 @@ RESULT.md 的摘要要直接講：做出了什麼、怎麼用（要執行哪個�
     console.log(`[工坊] 主人要她改自己，聊天開工標記改開成 program：${title}`);
     return;
   }
+  if (String(req?.kind || '').trim().toLowerCase() === 'program') {
+    const full = `主人要你做：${brief}
+做法：寫程式並實際執行，成果（程式、產生的檔案）留在目前資料夾；需要套件就照規則裝在目前資料夾。
+RESULT.md 的摘要要直接講：做出了什麼、怎麼用（要執行哪個檔案、在 Windows 上要先裝什麼）、實際跑出來的結果；沒做到的照實寫。`;
+    const rp = workshop.start({ title: title.slice(0, 30), brief: full, ideaBy: 'master', kind: 'lab', study: { question: brief.slice(0, 500), via: source, mode: 'program' } }, onWorkDone);
+    if (!rp.ok) return fail(rp.reason);
+    console.log(`[工坊] 主人在${source === 'line' ? ' LINE ' : '聊天'}裡叫她開工（程式）：${title}`);
+    return;
+  }
   const r = workshop.start({ title, brief, ideaBy: 'master' }, onWorkDone);
   if (!r.ok) return fail(r.reason);
   console.log(`[工坊] 主人在${source === 'line' ? ' LINE ' : '聊天'}裡叫她開工：${title}`);
@@ -5833,6 +5857,55 @@ async function backfillSkills() {
 /** 工坊實驗室跑完：記帳、結果寫回研究筆記（等級：實際執行）、說一聲 */
 /** 11/10：主人叫她研究的專案（實驗室 study）做完 → 工作桌「研究」、她知道結果、跟主人說一聲 */
 const recentStudies: Array<{ at: number; title: string; question: string; ok: boolean; summary: string; where: string; told: boolean; mode?: string; installed?: string[] }> = [];
+/** 12/5：程式類（program／實驗室）做完也回顧一次：讀結果報告和檔案清單，寫心得、情緒、學到的事 */
+async function reviewProgramResult(w: Work): Promise<{ say: string; emotion: string } | null> {
+  const ai = getAiClient();
+  if (!ai || w.status !== 'done') return null;
+  const persona = describePersonality(lineStore.desktopContext().personality || DEFAULT_PERSONALITY);
+  const files = (w.files || []).map((f) => `${f.path}（${f.bytes} bytes）`).slice(0, 30).join('、') || '（沒有檔案）';
+  try {
+    const { response } = await usageTask('workshop', () =>
+      generateSmartContent(
+        ai,
+        [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `你是桌寵貓娘「西雅」。${persona.traits}
+你剛剛在工坊用程式做好了「${w.title}」（要做的：${String(w.study?.question || w.brief).slice(0, 400)}）。
+做出來的檔案：${files}
+工坊助手寫的結果報告（RESULT.md，可能被截斷）：
+${String(w.result || w.answer || '（沒有寫結果）').slice(0, 2500)}
+看完之後，用你自己的口吻寫：
+- comment：你對這次成果的真心心得（20～40 字，可以得意、可以挑剔，但只能講報告和檔案裡真的有的東西；報告說沒做到的要照實）
+- say：跟主人說的一句話（30 字內，說做好了、成果在工作桌「成品」，可以問他要不要聽怎麼用）
+- emotion：happy、proud、confused、sad 其中之一
+- lesson：這次學到、下次寫程式要注意的一件事（具體、技術上的，30 字內；真的沒有就給空字串）
+只輸出 JSON：{ "comment": "…", "say": "…", "emotion": "proud", "lesson": "…" }`,
+              },
+            ],
+          },
+        ],
+        { responseMimeType: 'application/json', temperature: 0.6 },
+        AUTONOMY_MODEL
+      )
+    );
+    const out = parseLooseJson(response.text || '{}');
+    const emotion = PET_EMOTIONS.includes(out?.emotion) ? out.emotion : 'happy';
+    workshop.setReview(w, { comment: String(out?.comment || '').trim(), emotion });
+    if (out?.lesson) {
+      workshop.addNote(w, String(out.lesson));
+      autonomy.addLesson('workshop', w.title, String(out.lesson));
+    }
+    console.log(`[工坊] 回顧了程式「${w.title}」：${String(out?.comment || '').slice(0, 60)}`);
+    return { say: String(out?.say || '').trim(), emotion };
+  } catch (err: any) {
+    console.warn('[工坊] 程式回顧失敗：', err?.status || err?.message);
+    return null;
+  }
+}
+
 async function onStudyDone(w: Work) {
   const st = w.study!;
   const ok = w.status === 'done';
@@ -5843,12 +5916,15 @@ async function onStudyDone(w: Work) {
   recentStudies.splice(5);
   console.log(`[${prog ? '工坊' : '研究'}] 主人叫她${prog ? '做' : '研究'}的「${w.title}」${ok ? `做完了，放在 ${where}` : `沒做成：${summary.slice(0, 80)}`}`);
   if (worldEnabled() && ok) needs.satisfy('curiosity', 15);
-  const say = ok
+  const rv = ok && prog ? await reviewProgramResult(w) : null;
+  const say = rv?.say
+    ? rv.say
+    : ok
     ? prog
       ? `「${w.title}」做好了喵！東西放在工作桌的成品資料夾，要聽怎麼用嗎？`
       : `「${w.title}」研究好了喵！報告放在工作桌的研究資料夾，要聽重點嗎？`
     : `嗚…「${w.title}」沒${prog ? '做' : '研究'}成功，問我就跟你說卡在哪`;
-  if (eventClients.size) pushEvent('pet-says', { text: say.slice(0, 60), emotion: ok ? 'happy' : 'sad' });
+  if (eventClients.size) pushEvent('pet-says', { text: say.slice(0, 60), emotion: rv?.emotion || (ok ? 'happy' : 'sad') });
   else if (st.via === 'line') {
     const cfg = lineConfig();
     if (cfg) {
@@ -5921,10 +5997,14 @@ async function onLabDone(w: Work) {
     for (let i = 0; i < 2 && first + i * 780 < text.length; i++)
       research.append(w.project, 'note', `（${tag}的 RESULT.md 續）${text.slice(first + i * 780, first + (i + 1) * 780)}`);
   }
-  autonomy.noteResult(w.title, `實驗室跑出結果了：${String(w.answer || '').slice(0, 40)}`);
-  console.log(`[工坊] 實驗室「${w.title}」結果寫回研究筆記（${text.length} 字）`);
+  // 12/5：她自己想做的程式（不是研究題目的實驗）→ 成果放工作桌「成品」
+  if (!w.project) desk.putStudy({ id: w.id, title: w.title }, path.join(DATA_DIR, 'workshop', w.id), 'works');
+  autonomy.noteResult(w.title, `${w.project ? '實驗室跑出結果了' : '程式做好了'}：${String(w.answer || '').slice(0, 40)}`);
+  console.log(`[工坊] 實驗室「${w.title}」${w.project ? `結果寫回研究筆記（${text.length} 字）` : '做好了，放進工作桌成品'}`);
   if (worldEnabled()) needs.satisfy('curiosity', 15);
-  if (eventClients.size && proactive.request('discovery')) pushEvent('pet-says', { text: `實驗室的「${w.title}」跑出結果了喵`.slice(0, 50), emotion: 'happy' });
+  const rv = await reviewProgramResult(w);
+  if (eventClients.size && proactive.request('discovery'))
+    pushEvent('pet-says', { text: (rv?.say || `實驗室的「${w.title}」跑出結果了喵`).slice(0, 60), emotion: rv?.emotion || 'happy' });
 }
 
 async function onWorkDone(w: Work) {

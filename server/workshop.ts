@@ -698,12 +698,12 @@ export function createWorkshop(dataDir: string, deps: WorkshopDeps) {
     const work: Work = {
       id: newId(),
       title: String(idea.title || '小作品').slice(0, 30),
-      brief: String(idea.brief || '').slice(0, 900),
+      brief: String(idea.brief || '').slice(0, isLab ? 2600 : 900),
       retryOf: idea.retryOf,
       attempt: idea.attempt || undefined,
       project: idea.project,
       ideaBy: idea.ideaBy,
-      auto: (!isLab && idea.auto) || undefined,
+      auto: idea.auto || undefined,
       kind: isLab ? 'lab' : undefined,
       study: isLab && idea.study ? idea.study : undefined,
       continueOf: prev?.id,
@@ -966,14 +966,17 @@ export function createWorkshop(dataDir: string, deps: WorkshopDeps) {
 
   /** 給自主行動的工具說明 */
   function describeTool(): string {
-    return `做網頁小作品：在跟電腦隔開的工坊裡，請工坊助手做一個單一 HTML 檔的小遊戲、小工具或互動小動畫（約 400×400）。作品是完全離線的：不能 fetch、不能連任何 API、不能載外部網址的圖片／腳本／字型（會被擋，畫面變空白或破圖）；需要外面的資料，就先用研究查好、把要用的文字或數字直接寫進 detail，需要圖就用程式畫或用畫室。真的非連網不可，就改成提案。做好後你會實際打開試玩、看截圖檢查。適合常駐在主人桌上的（鬧鐘、計時器、提醒…）做好之後可以申請裝成配件（研究、委託或聊天時用 propose_widget），配件能讓你說話、跳通知、設定時提醒。detail 寫成給助手的具體說明（做成什麼、怎麼玩、你想要的小細節）。options 給 {}。做好之後主人同意才會展示。今天已做好 ${todayCount()}／${dailyMax()} 件。${skillsText() ? `\n${skillsText()}` : ''}${
+    return `在跟電腦隔開的工坊裡請工坊助手做東西。有兩種，先想這件事適合哪一種再選：
+① 網頁小作品（options 不填 kind）：做一個單一 HTML 檔的小遊戲、小工具或互動小動畫（約 400×400）。作品是完全離線的：不能 fetch、不能連任何 API、不能載外部網址的圖片／腳本／字型（會被擋，畫面變空白或破圖）；需要外面的資料，就先用研究查好、把要用的文字或數字直接寫進 detail，需要圖就用程式畫或用畫室。真的非連網不可，就改成提案。做好後你會實際打開試玩、看截圖檢查。適合常駐在主人桌上的（鬧鐘、計時器、提醒…）做好之後可以申請裝成配件（研究、委託或聊天時用 propose_widget），配件能讓你說話、跳通知、設定時提醒。detail 寫成給助手的具體說明（做成什麼、怎麼玩、你想要的小細節）。做好之後主人同意才會展示。今天已做好 ${todayCount()}／${dailyMax()} 件。
+② 程式（options 填 "kind": "program"）：工坊助手在隔離的 Linux 裡寫程式並實際執行（Python、Node.js，可以連網下載公開資料、需要時裝套件），例如小腳本、命令列工具、處理或統計資料、產生檔案、試用某個套件或開源專案。成果是程式和一份結果報告（RESULT.md），放工作桌「成品」；做完你會讀結果、寫心得。detail 寫清楚要做什麼、用什麼資料、要輸出什麼。今天程式用了 ${todayLabCount()}／${labDailyMax()} 次。${skillsText() ? `\n${skillsText()}` : ''}${
       deps.folders?.describeForSeia() ? `\n${deps.folders.describeForSeia()}（要用就在 options 填 "folders": "名字"，多個用逗號分開）` : ''
     }`;
   }
   /** 自主行動能不能用工坊（主人在設定面板關掉「自己去工坊」就不行） */
   function toolAvailable(now = Date.now()): { ok: boolean; reason?: string } {
     if (!autoEnabled()) return { ok: false, reason: '主人把「自己去工坊」關掉了' };
-    return canStart(now);
+    const web = canStart(now);
+    return web.ok || canStartLab(now).ok ? { ok: true } : web;
   }
 
   function snapshot() {
@@ -1005,6 +1008,12 @@ export function createWorkshop(dataDir: string, deps: WorkshopDeps) {
       errors: (pt.logs || []).map((l) => `${l.level === 'error' ? '錯誤' : '警告'}：${String(l.text || '').slice(0, 200)}`).slice(0, 12),
       text: String(pt.text || '').slice(0, 400),
     };
+    save();
+  }
+  /** 12/5：程式類做完的回顧（心得、情緒）；學到的事用 addNote */
+  function setReview(w: Work, r: { comment?: string; emotion?: string }) {
+    if (r.comment) w.comment = String(r.comment).slice(0, 80);
+    if (r.emotion) w.emotion = r.emotion;
     save();
   }
   function setPlaytestSeen(w: Work, seen: string) {
@@ -1043,7 +1052,7 @@ export function createWorkshop(dataDir: string, deps: WorkshopDeps) {
       .map((w) => `${w.kind === 'lab' ? '（實驗室）' : ''}「${w.title}」${w.superseded ? '第一版自己看了不滿意，重做' : w.status === 'failed' ? `沒做成功${w.error ? `（${w.error.slice(0, 40)}）` : ''}` : '做好了'}${w.comment ? `，你的心得：${w.comment}` : ''}${w.lesson ? `，學到：${w.lesson}` : ''}`);
   }
 
-  return { checkDistro, knownMissing, healthReason: () => (health && !health.ok ? health.reason : ''), exclusive, isBusy, canStartLab, writeSkillTest, findSkills, addSkills, markSkillResult, markSkillsMaster, skillNames, skillsText, isBackfilled, markBackfilled, savePlaytest, setPlaytestSeen, untestedExperiments, autoAllowed, setAutoEnabled, canStart, start, get, findRecent, addNote, dayRecap, describeTool, toolAvailable, supersede, setStatus, remove, filePath, entrySource, describeForChat, markToldIfMentioned, snapshot };
+  return { checkDistro, knownMissing, healthReason: () => (health && !health.ok ? health.reason : ''), exclusive, isBusy, canStartLab, writeSkillTest, findSkills, addSkills, markSkillResult, markSkillsMaster, skillNames, skillsText, isBackfilled, markBackfilled, savePlaytest, setPlaytestSeen, setReview, untestedExperiments, autoAllowed, setAutoEnabled, canStart, start, get, findRecent, addNote, dayRecap, describeTool, toolAvailable, supersede, setStatus, remove, filePath, entrySource, describeForChat, markToldIfMentioned, snapshot };
 }
 
 export type Workshop = ReturnType<typeof createWorkshop>;

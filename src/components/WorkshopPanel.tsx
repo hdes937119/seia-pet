@@ -27,7 +27,14 @@ interface Work {
   delivered?: string[];
   kind?: 'lab';
   result?: string;
+  project?: string;
+  study?: { mode?: 'study' | 'program' };
 }
+/** 12/5：實驗室裡分三種：程式（她或你要她做的程式）、研究（讀專案或網頁）、研究題目裡的實驗 */
+const labType = (w: Work): 'program' | 'study' | 'lab' | null =>
+  w.kind !== 'lab' ? null : w.study ? (w.study.mode === 'program' ? 'program' : 'study') : w.project ? 'lab' : 'program';
+const LAB_ICON = { program: '🛠 ', study: '📚 ', lab: '🔬 ' } as const;
+const LAB_NOTE = { program: '（程式）', study: '（研究）', lab: '（研究用的實驗室）' } as const;
 interface Snapshot {
   auto?: { enabled: boolean; perDay: number; today: number };
   busy: string | null;
@@ -173,11 +180,14 @@ export const WorkshopPanel: React.FC = () => {
           <div key={w.id} className="rounded-lg bg-slate-950/60 border border-slate-800 px-2 py-1.5 space-y-1">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium truncate">
-                {w.kind === 'lab' ? '🔬 ' : ''}
+                {labType(w) ? LAB_ICON[labType(w)!] : ''}
                 {w.title}
-                <span className="ml-1 text-[10px] text-slate-500">{w.kind === 'lab' ? '（研究用的實驗室）' : w.ideaBy === 'master' ? '（你的點子）' : w.auto ? '（她心血來潮）' : '（她想的）'}</span>
+                <span className="ml-1 text-[10px] text-slate-500">
+                  {labType(w) ? LAB_NOTE[labType(w)!] : ''}
+                  {labType(w) === 'lab' ? '' : w.ideaBy === 'master' ? '（你的點子）' : w.auto ? '（她心血來潮）' : '（她想的）'}
+                </span>
               </span>
-              <span className="text-[10px] text-slate-400 shrink-0">{w.kind === 'lab' && w.status === 'done' ? '🔬 跑完了' : STATUS_LABEL[w.status]}</span>
+              <span className="text-[10px] text-slate-400 shrink-0">{w.kind === 'lab' && w.status === 'done' ? (labType(w) === 'program' ? '🛠 做好了' : '🔬 跑完了') : STATUS_LABEL[w.status]}</span>
             </div>
             {w.comment && <p className="text-[10px] text-purple-200">{persona().name}：{w.comment}</p>}
             {w.kind === 'lab' && w.result && (
