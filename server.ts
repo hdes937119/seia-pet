@@ -2,6 +2,7 @@ import express, { Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import dotenv from 'dotenv';
@@ -664,6 +665,32 @@ const vertexOn = () =>
   process.env.VERTEX !== 'false' &&
   Boolean(process.env.VERTEX_API_KEY && process.env.VERTEX_PROJECT) &&
   (trialState().active || process.env.VERTEX_AFTER_TRIAL === 'true' || String(process.env.TRIAL_UNTIL || '').trim() === 'none');
+// 12/5：開機檢查 .env 少了哪些設定（.env 不跟著電腦同步，換電腦時容易漏掉 → 悄悄走 AI Studio 花錢）
+function envMissing(): string[] {
+  const miss: string[] = [];
+  const has = (k: string) => String(process.env[k] || '').trim() !== '';
+  if (process.env.VERTEX !== 'false') {
+    if (!has('VERTEX_API_KEY')) miss.push('Vertex 金鑰（VERTEX_API_KEY）');
+    if (!has('VERTEX_PROJECT')) miss.push('Vertex 專案（VERTEX_PROJECT）');
+  }
+  if (!has('WORKSHOP_MODEL')) miss.push('工坊模型（WORKSHOP_MODEL）');
+  return miss;
+}
+function envCheckAtBoot() {
+  const miss = envMissing();
+  if (!miss.length) return;
+  const host = os.hostname();
+  console.warn(`[設定檢查] ⚠️ 這台電腦（${host}）的 .env 少了：${miss.join('、')}。聊天、工坊、委託會走 AI Studio（直接花錢），不是 Vertex 的試用額度。把另一台的 .env 複製過來，或補上這幾行再重開。`);
+  const text = `主人，這台電腦的設定少了${miss.map((m) => m.replace(/（.*）/, '')).join('、')}，本喵現在用的是 AI Studio 的錢，不是試用額度喵！先補好 .env 再叫我做大工作喔`;
+  let tries = 0;
+  const t = setInterval(() => {
+    tries++;
+    if (eventClients.size) {
+      clearInterval(t);
+      pushEvent('pet-says', { text: text.slice(0, 80), emotion: 'worried' });
+    } else if (tries > 24) clearInterval(t);
+  }, 5000);
+}
 const vertexFallbackWarned = new Set<string>();
 // 工坊／委託的轉接站：試用期內（vertexOn）送「vertex|專案|location|Vertex金鑰|AI Studio金鑰」，轉接站改走 Vertex、失敗才退回 AI Studio。
 // .env 設 WORKSHOP_VERTEX=false 可以讓工坊單獨回到 AI Studio（12/1）。
@@ -7935,6 +7962,7 @@ async function startServer() {
   app.listen(PORT, HOST, () => {
     console.log(`[Gemini Desktop Pet Server] Running on http://${HOST}:${PORT}`);
     console.log(vertexOn() ? `[Vertex] 走 Vertex AI（專案 ${process.env.VERTEX_PROJECT}、${process.env.VERTEX_LOCATION || 'global'}），費用從 Google Cloud 扣；工坊${process.env.WORKSHOP_VERTEX === 'false' ? '仍走 AI Studio' : '也走 Vertex'}${trialState().active ? `｜試用到 ${trialState().until}（還有 ${trialState().daysLeft} 天），上限放寬：全天 NT$${process.env.TRIAL_DAILY_TOTAL_BUDGET_TWD || 60}、背景 NT$${process.env.TRIAL_DAILY_BUDGET_TWD || 30}，不設每月上限` : ''}` : process.env.VERTEX_API_KEY ? '[Vertex] 試用已到期（或關掉了），全部走 AI Studio、回到平常的上限' : '[Vertex] 沒設定，全部走 AI Studio');
+    envCheckAtBoot();
   });
 
   startLineIntegration();

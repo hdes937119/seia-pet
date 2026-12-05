@@ -904,5 +904,15 @@
       "reply_commission",
       "寬型框框"
     ]
+  },
+  {
+    "id": "2026-12-05-env-check",
+    "date": "2026-12-05",
+    "text": "主人幫你加了開機檢查：如果這台電腦的設定少了 Vertex 金鑰或工坊模型，你會一開機就提醒主人，因為那樣用的是 AI Studio 的錢，不是試用額度。",
+    "keywords": [
+      "設定檢查",
+      "Vertex",
+      "AI Studio"
+    ]
   }
 ]
