@@ -1873,7 +1873,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     world.markToldIfMentioned(cleanText);
     selfAware.markMentioned(cleanText);
     workshop.markToldIfMentioned(cleanText);
-    startWorkFromChat(fullText, 'desktop');
+    startWorkFromChat(fullText, 'desktop', String(lastUserText));
     handleCommissionMarkers(fullText, String(lastUserText), 'desktop');
     forwardCommissionWords(String(lastUserText), cleanText, deskToolTrack, 'desktop', recentForTools);
     threads.afterReply(cleanText);
@@ -5619,7 +5619,7 @@ ${past ? `你以前做過：${past}（不要做一樣的）` : ''}
  * 主人在聊天（桌面或 LINE）裡明確叫她去工坊做東西：她的回覆會帶 <!--WORK:{title,brief}--> 標記，這裡照著開工。
  * 開不了工（今天做滿了、正在做別的、額度用完）就在桌面上照實說一聲。
  */
-function startWorkFromChat(raw: string, source: 'desktop' | 'line') {
+function startWorkFromChat(raw: string, source: 'desktop' | 'line', userText = '') {
   const m = String(raw || '').match(/<!--\s*WORK:\s*([\s\S]*?)-->/);
   if (!m) return;
   let req: any;
@@ -5637,6 +5637,17 @@ function startWorkFromChat(raw: string, source: 'desktop' | 'line') {
     if (source === 'desktop' && eventClients.size) pushEvent('pet-says', { text: `啊…工坊現在不行：${reason}`.slice(0, 50), emotion: 'sad' });
   };
   if (usage.overBudget()) return fail('今天的額度用完了，明天再做');
+  // 12/5：主人明說要改她自己 → 開成 program（改 /mnt/self 副本），說明用主人原話
+  if (wantsSelfEdit(cleanReply(userText))) {
+    const q = selfEditRequest(cleanReply(userText), brief);
+    const full = `主人要你做：${q}
+做法：寫程式並實際執行，成果（程式、產生的檔案）留在目前資料夾；需要套件就照規則裝在目前資料夾。
+RESULT.md 的摘要要直接講：做出了什麼、怎麼用（要執行哪個檔案、在 Windows 上要先裝什麼）、實際跑出來的結果；沒做到的照實寫。`;
+    const rs = workshop.start({ title: title.slice(0, 30), brief: full, ideaBy: 'master', kind: 'lab', study: { question: q.slice(0, 500), via: source, mode: 'program' } }, onWorkDone);
+    if (!rs.ok) return fail(rs.reason);
+    console.log(`[工坊] 主人要她改自己，聊天開工標記改開成 program：${title}`);
+    return;
+  }
   const r = workshop.start({ title, brief, ideaBy: 'master' }, onWorkDone);
   if (!r.ok) return fail(r.reason);
   console.log(`[工坊] 主人在${source === 'line' ? ' LINE ' : '聊天'}裡叫她開工：${title}`);
@@ -7763,7 +7774,7 @@ async function replyOnLine(cfg: LineConfig, batch: LineBatch) {
   world.markToldIfMentioned(cleanText);
   selfAware.markMentioned(cleanText);
   workshop.markToldIfMentioned(cleanText);
-  startWorkFromChat(raw, 'line');
+  startWorkFromChat(raw, 'line', userText);
   handleCommissionMarkers(raw, userText, 'line');
   {
     // 說話範例池：主人這句是在回應她上一句（笑了、誇她）→ 收進範例
