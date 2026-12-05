@@ -125,23 +125,23 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
       data-active-object={activeObj?.id ?? ''}
       data-active-room={activeObj?.roomId ?? ''}
       aria-label="愛的小屋背景"
-      className="absolute inset-0 z-10 pointer-events-auto select-none rounded-2xl overflow-hidden bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center pt-10 pb-3 px-3 sm:px-5"
+      className="absolute inset-0 z-10 w-full h-full min-w-0 pointer-events-auto select-none rounded-2xl overflow-hidden bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center pt-10 pb-3 px-3 sm:px-5"
     >
       {/* 頂部互動狀態膠囊（與右上角切換按鈕錯開） */}
       <div
         data-testid="cottage-interaction-status"
-        className={`mb-2 px-3.5 py-1.5 rounded-full text-xs border shadow-md backdrop-blur-md transition-colors flex items-center gap-2 ${
+        className={`mb-2 max-w-full min-w-0 shrink-0 px-3.5 py-1.5 rounded-full text-xs border shadow-md backdrop-blur-md transition-colors flex items-center gap-2 ${
           activeObj
             ? 'bg-rose-950/85 border-amber-300/60 text-amber-100'
             : 'bg-slate-900/80 border-purple-300/35 text-purple-100/90'
         }`}
       >
         <span
-          className={`inline-block w-2 h-2 rounded-full ${
+          className={`inline-block w-2 h-2 shrink-0 rounded-full ${
             activeObj ? 'bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.9)]' : 'bg-pink-300/80'
           }`}
         />
-        <span>
+        <span className="truncate">
           {activeObj
             ? `目前互動：${activeObj.roomLabel} · ${activeObj.label}（${activeObj.hint}）`
             : '兩人的愛的小屋 · 點擊房間物件開始互動'}
@@ -151,7 +151,8 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
       {/* 2D 向量小屋場景 */}
       <svg
         viewBox="0 0 800 520"
-        className="w-full h-full max-w-4xl max-h-[86%] drop-shadow-[0_14px_36px_rgba(15,23,42,0.72)]"
+        preserveAspectRatio="xMidYMid meet"
+        className="w-full h-full min-w-0 min-h-0 max-w-4xl max-h-[86%] drop-shadow-[0_14px_36px_rgba(15,23,42,0.72)]"
         aria-label="2D 小屋格局"
       >
         <defs>

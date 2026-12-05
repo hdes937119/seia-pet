@@ -53,6 +53,14 @@ import { CottageToggleButton } from './mine/CottageToggleButton';
 
 const AUTO_HIDE_KEY = 'gemini_twin_cat_auto_hide';
 
+/** 側邊對話視窗展開／收起動畫參數（0.35s ease-out，帶動舞台與立繪同步平滑位移） */
+const CHAT_PANEL_WIDTH = 340;
+const CHAT_PANEL_GAP = 10;
+const CHAT_PANEL_TRANSITION = {
+  duration: 0.35,
+  ease: [0.22, 1, 0.36, 1] as const,
+};
+
 /** LINE 對話紀錄的一筆（後端 /api/line/history） */
 interface LineHistoryItem {
   role: 'user' | 'pet';
@@ -1230,9 +1238,9 @@ export default function App() {
       <div
         data-passthrough
         data-role="wide-pet-frame"
-        className="relative z-10 flex flex-row flex-nowrap w-full h-full min-w-0 min-h-0 p-2 gap-2.5"
+        className="relative z-10 flex flex-row flex-nowrap w-full h-full min-w-0 min-h-0 p-2"
       >
-        {/* 主立繪與愛的小屋舞台區塊（自動填滿剩餘寬度） */}
+        {/* 主立繪與愛的小屋舞台區塊（自動填滿剩餘寬度；隨側邊對話框平滑伸縮） */}
         <div
           data-passthrough
           data-role="pet-stage-slot"
@@ -1300,43 +1308,51 @@ export default function App() {
           </motion.div>
         </div>
 
-        {/* 側邊對話視窗：水平並列配置於主立繪右側，不遮擋愛的小屋與立繪 */}
-        <AnimatePresence>
+        {/* 側邊對話視窗：水平並列配置於主立繪右側，從右邊平滑滑入／滑出並帶動舞台同步位移 */}
+        <AnimatePresence initial={false}>
           {isChatOpen && (
             <motion.div
               key="chat-side-panel"
               role="complementary"
               aria-label="側邊對話視窗"
               data-role="chat-side-slot"
-              initial={{ opacity: 0, x: 24, scale: 0.96 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: 20, scale: 0.96 }}
-              transition={{ type: 'spring', damping: 24, stiffness: 280 }}
-              className="relative z-40 shrink-0 w-[340px] max-w-[45%] h-full min-h-0"
+              initial={{ width: 0, marginLeft: 0, opacity: 0 }}
+              animate={{ width: CHAT_PANEL_WIDTH, marginLeft: CHAT_PANEL_GAP, opacity: 1 }}
+              exit={{ width: 0, marginLeft: 0, opacity: 0 }}
+              transition={CHAT_PANEL_TRANSITION}
+              className="relative z-40 shrink-0 min-w-0 max-w-[45%] h-full min-h-0"
             >
-              <ChatInterface
-                className="h-full"
-                onClose={() => setIsChatOpen(false)}
-                messages={chatDisplay}
-                onSendMessage={(text, media) => handleSendMessage(text, { media })}
-                onInterrupt={handleInterrupt}
-                chatStyle={chatStyle}
-                onToggleChatStyle={() => {}}
-                voiceEnabled={voiceEnabled}
-                onToggleVoice={() => setVoiceEnabled(!voiceEnabled)}
-                onClearMessages={() => setMessages(initialMessages())}
-                personality={personality}
-                permanentMemories={memories.filter((m) => m.isPermanent)}
-                currentActivity={currentActivity}
-                isStreamingOrWaiting={isStreamingOrWaiting}
-                voiceInputState={voiceInput.state}
-                voiceInputLevel={voiceInput.level}
-                voiceInputError={voiceInput.error}
-                onToggleVoiceInput={voiceInput.toggle}
-                onCancelVoiceInput={voiceInput.cancel}
-                onDismissVoiceInputError={voiceInput.clearError}
-                voiceHotkey={voiceHotkey}
-              />
+              <motion.div
+                initial={{ x: 16 }}
+                animate={{ x: 0 }}
+                exit={{ x: 16 }}
+                transition={CHAT_PANEL_TRANSITION}
+                className="w-[340px] max-w-[calc(45vw-8px)] h-full min-h-0"
+              >
+                <ChatInterface
+                  className="h-full"
+                  onClose={() => setIsChatOpen(false)}
+                  messages={chatDisplay}
+                  onSendMessage={(text, media) => handleSendMessage(text, { media })}
+                  onInterrupt={handleInterrupt}
+                  chatStyle={chatStyle}
+                  onToggleChatStyle={() => {}}
+                  voiceEnabled={voiceEnabled}
+                  onToggleVoice={() => setVoiceEnabled(!voiceEnabled)}
+                  onClearMessages={() => setMessages(initialMessages())}
+                  personality={personality}
+                  permanentMemories={memories.filter((m) => m.isPermanent)}
+                  currentActivity={currentActivity}
+                  isStreamingOrWaiting={isStreamingOrWaiting}
+                  voiceInputState={voiceInput.state}
+                  voiceInputLevel={voiceInput.level}
+                  voiceInputError={voiceInput.error}
+                  onToggleVoiceInput={voiceInput.toggle}
+                  onCancelVoiceInput={voiceInput.cancel}
+                  onDismissVoiceInputError={voiceInput.clearError}
+                  voiceHotkey={voiceHotkey}
+                />
+              </motion.div>
             </motion.div>
           )}
         </AnimatePresence>
