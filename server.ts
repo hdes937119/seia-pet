@@ -6160,9 +6160,21 @@ app.get('/api/workshop', (_req: Request, res: Response) => {
 // 叫她去工坊做東西：body { idea?: 主人的點子 }；不給就她自己想
 app.post('/api/workshop/start', async (req: Request, res: Response) => {
   const c = workshop.canStart();
-  if (!c.ok) return res.status(409).json({ ok: false, reason: c.reason });
+  if (!c.ok && !wantsSelfEdit(String(req.body?.idea || ''))) return res.status(409).json({ ok: false, reason: c.reason });
   if (!usage.backgroundAllowed('workshop')) return res.status(409).json({ ok: false, reason: '今天的預算用完了，工坊明天再開' });
   const masterIdea = String(req.body?.idea || '').trim();
+  // 12/6：面板輸入框寫明要改她自己 → 不經過「想點子」改寫，直接開 program，說明用主人原文
+  if (masterIdea && wantsSelfEdit(masterIdea)) {
+    const q = selfEditRequest(masterIdea, '');
+    const full = `主人要你做：${q}
+做法：寫程式並實際執行，成果（程式、產生的檔案）留在目前資料夾；需要套件就照規則裝在目前資料夾。
+RESULT.md 的摘要要直接講：做出了什麼、怎麼用、實際跑出來的結果；沒做到的照實寫。`;
+    const tm = masterIdea.match(/[「『]([^」』]{2,30})[」』]/);
+    const r = workshop.start({ title: (tm?.[1] || masterIdea.replace(/\s+/g, ' ').slice(0, 20)).slice(0, 30), brief: full, ideaBy: 'master', kind: 'lab', study: { question: q.slice(0, 500), via: 'desktop', mode: 'program' } }, onWorkDone);
+    if (!r.ok) return res.status(409).json(r);
+    console.log(`[工坊] 面板裡主人要她改自己，直接開成 program：${r.work.title}`);
+    return res.json({ ok: true, work: r.work });
+  }
   try {
     const idea = await usageTask('workshop', () => workshopIdea(masterIdea || undefined));
     const r = workshop.start({ ...idea, ideaBy: masterIdea ? 'master' : 'seia' }, onWorkDone);
