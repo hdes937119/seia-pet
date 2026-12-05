@@ -1256,13 +1256,26 @@ export default function App() {
           {/* 小屋背景開關切換按鈕（不加 data-passthrough，透明模式下也能點擊） */}
           <CottageToggleButton open={cottageOpen} onToggle={toggleCottage} />
 
-          {/* 桌寵本體：固定在舞台右下角；沒碰她一陣子就往下溜出畫面 */}
+          {/* 桌寵本體：平常固定在舞台右下角，展開愛的小屋時平滑走入透視房間中央木地板站立 */}
           <motion.div
-            className={`absolute z-30 right-2 bottom-2 ${autoHide.hidden ? 'pointer-events-none' : ''}`}
-            style={{ width: 'var(--pet-w)', height: 'var(--pet-h)' }}
+            data-cottage-standing={cottageOpen ? 'true' : 'false'}
+            className={`absolute z-30 bottom-2 transition-[right] duration-500 ease-out ${
+              cottageOpen
+                ? isChatOpen
+                  ? 'right-[calc(50%-110px)]'
+                  : 'right-[calc(47%-110px)]'
+                : 'right-2'
+            } ${autoHide.hidden ? 'pointer-events-none' : ''}`}
+            style={{ width: 'var(--pet-w)', height: 'var(--pet-h)', transformOrigin: '50% 100%' }}
             aria-hidden={autoHide.hidden}
             initial={false}
-            animate={autoHide.hidden ? { y: ['0%', '-6%', '118%'] } : { y: '0%' }}
+            animate={
+              autoHide.hidden
+                ? { y: ['0%', '-6%', '118%'], scale: 1 }
+                : cottageOpen
+                  ? { y: '-10%', scale: isChatOpen ? 0.76 : 0.82 }
+                  : { y: '0%', scale: 1 }
+            }
             transition={
               autoHide.hidden
                 ? { duration: 0.75, times: [0, 0.25, 1], ease: ['easeOut', 'easeIn'] }

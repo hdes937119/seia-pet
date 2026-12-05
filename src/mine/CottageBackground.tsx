@@ -1,7 +1,15 @@
 import React, { useState } from 'react';
 
 export type CottageRoomId = 'bedroom' | 'bathroom' | 'study' | 'laundry';
-export type CottageObjectId = 'wallet' | 'hairdryer' | 'desk' | 'washer' | 'clothesline';
+export type CottageObjectId =
+  | 'bed'
+  | 'wallet'
+  | 'bathtub'
+  | 'hairdryer'
+  | 'desk'
+  | 'desk-game'
+  | 'washer'
+  | 'clothesline';
 
 export interface CottageObjectInfo {
   id: CottageObjectId;
@@ -19,13 +27,45 @@ export interface CottageBackgroundProps {
 }
 
 export const COTTAGE_OBJECTS: Record<CottageObjectId, CottageObjectInfo> = {
+  bed: {
+    id: 'bed',
+    label: '臥室的床',
+    roomId: 'bedroom',
+    roomLabel: '臥室',
+    hint: '蓬鬆暖暖的雙人床，適合一起窩著小憩',
+    seiaLine: '臥室的床好軟好暖和，要不要一起靠著休息一下喵～',
+  },
   wallet: {
     id: 'wallet',
     label: '錢包',
     roomId: 'bedroom',
     roomLabel: '臥室',
-    hint: '看看裡面的零用錢與小收據',
-    seiaLine: '我去臥室看看錢包裡還剩多少零用錢喵～',
+    hint: '看看床頭櫃上錢包裡的零用錢與小收據',
+    seiaLine: '我去床頭櫃看看錢包裡還剩多少零用錢喵～',
+  },
+  desk: {
+    id: 'desk',
+    label: '書桌',
+    roomId: 'study',
+    roomLabel: '書房',
+    hint: '點亮桌燈，一起看書寫筆記',
+    seiaLine: '來到書桌前點亮暖暖的桌燈，陪主人一起專心一下喵～',
+  },
+  'desk-game': {
+    id: 'desk-game',
+    label: '書桌遊戲選項',
+    roomId: 'study',
+    roomLabel: '書房',
+    hint: '拿起書桌上的遊戲手把，一起開局放鬆',
+    seiaLine: '耶！拿起書桌上的遊戲手把，跟主人一起玩一局喵！',
+  },
+  bathtub: {
+    id: 'bathtub',
+    label: '浴室的浴缸',
+    roomId: 'bathroom',
+    roomLabel: '浴室',
+    hint: '暖呼呼的小黃鴨泡泡浴缸',
+    seiaLine: '小黃鴨浴缸裡裝滿暖呼呼的泡泡，泡個澡超舒服的喵～',
   },
   hairdryer: {
     id: 'hairdryer',
@@ -35,21 +75,13 @@ export const COTTAGE_OBJECTS: Record<CottageObjectId, CottageObjectInfo> = {
     hint: '用暖呼呼的微風吹乾頭髮',
     seiaLine: '在浴室拿吹風機把毛吹得蓬鬆暖呼呼的喵！',
   },
-  desk: {
-    id: 'desk',
-    label: '書桌',
-    roomId: 'study',
-    roomLabel: '書房',
-    hint: '點亮桌燈，一起看書寫筆記',
-    seiaLine: '來到書房的書桌前，陪主人一起專心一下喵～',
-  },
   washer: {
     id: 'washer',
     label: '洗衣機',
     roomId: 'laundry',
     roomLabel: '曬衣間',
     hint: '滾筒轉啊轉，散發淡淡柔軟精香氣',
-    seiaLine: '在曬衣間啟動洗衣機，把衣服洗得香香的喵！',
+    seiaLine: '在陽台啟動洗衣機，把衣服洗得香香的喵！',
   },
   clothesline: {
     id: 'clothesline',
@@ -57,16 +89,26 @@ export const COTTAGE_OBJECTS: Record<CottageObjectId, CottageObjectInfo> = {
     roomId: 'laundry',
     roomLabel: '曬衣間',
     hint: '洗好的衣服在陽光下輕輕搖晃',
-    seiaLine: '把剛洗好的衣服晾在曬衣間曬太陽喵～',
+    seiaLine: '把剛洗好的衣服晾在陽光灑落的曬衣間喵～',
   },
 };
 
+const ROOM_ILLUSTRATION_SRC = '/mine/scenes/a-20261203-021954.png';
+
+const PERSPECTIVE_CAMERA: Record<CottageRoomId | 'default', string> = {
+  default: 'rotateX(1.2deg) rotateY(0deg) scale(1)',
+  bedroom: 'rotateX(2.2deg) rotateY(2deg) scale(1.014)',
+  study: 'rotateX(2.4deg) rotateY(1.1deg) scale(1.016)',
+  bathroom: 'rotateX(2.2deg) rotateY(-1.5deg) scale(1.016)',
+  laundry: 'rotateX(1.8deg) rotateY(-2.2deg) scale(1.014)',
+};
+
 /**
- * 第 2 階段「小屋場景與物件繪製」：2D 溫馨愛的小屋背景圖層
- * - 包含臥室、浴室、書房、曬衣間 4 個 2D 向量分區
- * - 包含錢包、吹風機、書桌、洗衣機、曬衣架等可互動物件與點擊熱區（hitbox）
- * - 支援受控（由 App 傳入 activeObjectId / onObjectInteract）與非受控模式
- * - 展開時置於桌寵底層（z-10），保留前景立繪、聊天框、選單與拖曳角；收起時回傳 null 恢復穿透
+ * 第 3 階段「透視房間插畫與立體感改造」：
+ * - 以畫室繪製之暖色立繪風透視房間插畫為底，外層包覆有框木質視窗與 3D 透視景深層次
+ * - 依 16:9 鎖定比例精準疊加透視多邊形點擊熱區（臥室的床、錢包、書桌、書桌遊戲手把、浴室小黃鴨浴缸、吹風機、洗衣機、曬衣架）
+ * - 房間場景與所有互動介面僅以圖片、向量圖標與光影高亮呈現，不直接顯示任何可見文字
+ * - 支援受控（App）與非受控模式，並在有／無 window.seia 環境下皆能穩定運作
  */
 export const CottageBackground: React.FC<CottageBackgroundProps> = ({
   open,
@@ -74,6 +116,7 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
   onObjectInteract,
 }) => {
   const [internalActiveId, setInternalActiveId] = useState<CottageObjectId | null>(null);
+  const [hoveredId, setHoveredId] = useState<CottageObjectId | null>(null);
 
   if (!open) return null;
 
@@ -108,754 +151,741 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
   };
 
   const bedroomActive = activeRoomId === 'bedroom';
-  const bathroomActive = activeRoomId === 'bathroom';
   const studyActive = activeRoomId === 'study';
+  const bathroomActive = activeRoomId === 'bathroom';
   const laundryActive = activeRoomId === 'laundry';
 
+  const bedActive = activeId === 'bed';
   const walletActive = activeId === 'wallet';
-  const hairdryerActive = activeId === 'hairdryer';
   const deskActive = activeId === 'desk';
+  const deskGameActive = activeId === 'desk-game';
+  const bathtubActive = activeId === 'bathtub';
+  const hairdryerActive = activeId === 'hairdryer';
   const washerActive = activeId === 'washer';
   const clotheslineActive = activeId === 'clothesline';
+
+  const bedHover = hoveredId === 'bed';
+  const walletHover = hoveredId === 'wallet';
+  const deskHover = hoveredId === 'desk';
+  const deskGameHover = hoveredId === 'desk-game';
+  const bathtubHover = hoveredId === 'bathtub';
+  const hairdryerHover = hoveredId === 'hairdryer';
+  const washerHover = hoveredId === 'washer';
+  const clotheslineHover = hoveredId === 'clothesline';
+
+  const cameraTransform = activeRoomId
+    ? PERSPECTIVE_CAMERA[activeRoomId]
+    : PERSPECTIVE_CAMERA.default;
 
   return (
     <div
       data-testid="cottage-background"
       data-cottage-open="true"
+      data-perspective="true"
       data-active-object={activeObj?.id ?? ''}
-      data-active-room={activeObj?.roomId ?? ''}
-      aria-label="愛的小屋背景"
-      className="absolute inset-0 z-10 w-full h-full min-w-0 pointer-events-auto select-none rounded-2xl overflow-hidden bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center pt-10 pb-3 px-3 sm:px-5"
+      data-active-room={activeRoomId ?? ''}
+      aria-label="愛的小屋透視房間背景"
+      className="absolute inset-0 z-10 w-full h-full min-w-0 pointer-events-auto select-none rounded-2xl overflow-hidden bg-[#1e151d]/75 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-3.5"
+      style={{ perspective: '1200px' }}
     >
-      {/* 頂部互動狀態膠囊（與右上角切換按鈕錯開） */}
+      {/* 有框立體透視房間視窗容器（16:9 比例與房間插畫精準對齊） */}
       <div
-        data-testid="cottage-interaction-status"
-        className={`mb-2 max-w-full min-w-0 shrink-0 px-3.5 py-1.5 rounded-full text-xs border shadow-md backdrop-blur-md transition-colors flex items-center gap-2 ${
-          activeObj
-            ? 'bg-rose-950/85 border-amber-300/60 text-amber-100'
-            : 'bg-slate-900/80 border-purple-300/35 text-purple-100/90'
-        }`}
+        data-testid="cottage-room-frame"
+        data-active-room-frame={activeRoomId ?? 'idle'}
+        className="relative rounded-2xl overflow-hidden border-[5px] border-[#d8a173]/90 bg-[#2d1e17]"
+        style={{
+          width: 'min(100%, calc((100vh - 36px) * 16 / 9))',
+          aspectRatio: '16 / 9',
+          transformStyle: 'preserve-3d',
+          transform: cameraTransform,
+          transition: 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 360ms ease',
+          boxShadow: activeRoomId
+            ? '0 26px 64px rgba(18, 9, 4, 0.78), 0 0 28px rgba(253, 211, 134, 0.28), inset 0 0 0 2px rgba(255, 241, 220, 0.55)'
+            : '0 22px 54px rgba(18, 9, 4, 0.72), inset 0 0 0 2px rgba(255, 236, 208, 0.42)',
+        }}
       >
-        <span
-          className={`inline-block w-2 h-2 shrink-0 rounded-full ${
-            activeObj ? 'bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.9)]' : 'bg-pink-300/80'
-          }`}
-        />
-        <span className="truncate">
-          {activeObj
-            ? `目前互動：${activeObj.roomLabel} · ${activeObj.label}（${activeObj.hint}）`
-            : '兩人的愛的小屋 · 點擊房間物件開始互動'}
-        </span>
-      </div>
-
-      {/* 2D 向量小屋場景 */}
-      <svg
-        viewBox="0 0 800 520"
-        preserveAspectRatio="xMidYMid meet"
-        className="w-full h-full min-w-0 min-h-0 max-w-4xl max-h-[86%] drop-shadow-[0_14px_36px_rgba(15,23,42,0.72)]"
-        aria-label="2D 小屋格局"
-      >
-        <defs>
-          {/* 屋頂與外牆漸層 */}
-          <linearGradient id="cottage-roof-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#9d4edd" />
-            <stop offset="55%" stopColor="#7b2cbf" />
-            <stop offset="100%" stopColor="#5a189a" />
-          </linearGradient>
-          <linearGradient id="cottage-shell-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#322642" />
-            <stop offset="100%" stopColor="#21192e" />
-          </linearGradient>
-          <linearGradient id="cottage-wood-beam" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#8d6346" />
-            <stop offset="100%" stopColor="#63422d" />
-          </linearGradient>
-
-          {/* 四個房間溫馨壁面漸層 */}
-          <linearGradient id="cottage-bedroom-wall" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#4c3863" />
-            <stop offset="100%" stopColor="#39294c" />
-          </linearGradient>
-          <linearGradient id="cottage-bathroom-wall" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#27475e" />
-            <stop offset="100%" stopColor="#1e384b" />
-          </linearGradient>
-          <linearGradient id="cottage-study-wall" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#4f3d2d" />
-            <stop offset="100%" stopColor="#3b2d21" />
-          </linearGradient>
-          <linearGradient id="cottage-laundry-wall" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#27473f" />
-            <stop offset="100%" stopColor="#1e3832" />
-          </linearGradient>
-
-          {/* 暖燈與陽台天光漸層 */}
-          <radialGradient id="cottage-warm-lamp" cx="50%" cy="40%" r="60%">
-            <stop offset="0%" stopColor="#fde68a" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="#fde68a" stopOpacity="0" />
-          </radialGradient>
-          <linearGradient id="cottage-sky-window" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#bae6fd" stopOpacity="0.38" />
-            <stop offset="100%" stopColor="#fef08a" stopOpacity="0.18" />
-          </linearGradient>
-          <linearGradient id="cottage-night-window" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#1e1b4b" />
-            <stop offset="100%" stopColor="#4c1d95" />
-          </linearGradient>
-        </defs>
-
-        {/* 夜空點綴星星 */}
-        <circle cx="96" cy="30" r="2" fill="#fde68a" opacity="0.85" />
-        <circle cx="144" cy="20" r="1.5" fill="#fbcfe8" opacity="0.8" />
-        <circle cx="716" cy="28" r="2" fill="#fde68a" opacity="0.85" />
-        <circle cx="748" cy="46" r="1.5" fill="#c4b5fd" opacity="0.75" />
-
-        {/* 小屋煙囪與愛心小煙霧 */}
-        <rect x="646" y="20" width="38" height="52" rx="4" fill="#9f4a54" stroke="#f5c2c7" strokeWidth="1.5" />
-        <rect x="641" y="16" width="48" height="9" rx="3" fill="#b85d68" stroke="#f5c2c7" strokeWidth="1.2" />
-        <circle cx="672" cy="9" r="4" fill="#fbcfe8" opacity="0.55" />
-        <circle cx="684" cy="5" r="3" fill="#f9a8d4" opacity="0.45" />
-
-        {/* 尖頂小屋屋頂 */}
-        <polygon
-          points="20,82 400,14 780,82"
-          fill="url(#cottage-roof-grad)"
-          stroke="#e9d5ff"
-          strokeWidth="2.5"
-          strokeLinejoin="round"
-        />
-        {/* 屋頂愛心閣樓小窗 */}
-        <circle cx="400" cy="52" r="13" fill="#fef3c7" fillOpacity="0.22" stroke="#fde68a" strokeWidth="2" />
-        <path
-          d="M400 58 C394 53 392 48 396 46 C398.2 44.8 399.6 46.5 400 48 C400.4 46.5 401.8 44.8 404 46 C408 48 406 53 400 58 Z"
-          fill="#f472b6"
+        {/* 底層：畫室繪製之立繪風透視房間插畫 */}
+        <img
+          src={ROOM_ILLUSTRATION_SRC}
+          alt="愛的小屋透視房間插畫"
+          data-testid="cottage-room-illustration"
+          draggable={false}
+          className="absolute inset-0 w-full h-full object-fill select-none pointer-events-none"
         />
 
-        {/* 小屋主體外框與木屋簷 */}
-        <rect
-          x="36"
-          y="80"
-          width="728"
-          height="422"
-          rx="16"
-          fill="url(#cottage-shell-grad)"
-          stroke="#d8b4fe"
-          strokeWidth="3"
+        {/* 中層：暖陽景深與木窗框內陰影，使立繪與空間光影自然融合 */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(ellipse at 52% 48%, rgba(255, 244, 218, 0.04) 38%, rgba(45, 24, 14, 0.34) 100%)',
+            boxShadow: 'inset 0 0 36px rgba(66, 33, 16, 0.32)',
+          }}
         />
-        <rect x="26" y="76" width="748" height="12" rx="6" fill="url(#cottage-wood-beam)" stroke="#f5d0fe" strokeWidth="1.2" />
 
-        {/* 樓層木樑分隔 */}
-        <rect x="44" y="272" width="712" height="10" rx="4" fill="url(#cottage-wood-beam)" />
-        <rect x="275" y="92" width="8" height="182" rx="3" fill="#6d4c3d" />
-        <rect x="517" y="92" width="8" height="182" rx="3" fill="#6d4c3d" />
+        {/* 四角細緻木窗金屬角飾（純幾何裝飾，無文字） */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-2 rounded-xl border border-amber-100/30 pointer-events-none"
+        />
 
-        {/* ==================== 上層左：臥室 ==================== */}
-        <g
-          data-room="bedroom"
-          data-highlighted={bedroomActive ? 'true' : 'false'}
+        {/* 上層：透視多邊形點擊熱區、純圖標物件與高亮效果層（零可見文字） */}
+        <svg
+          viewBox="0 0 1600 900"
+          preserveAspectRatio="none"
+          aria-label="透視房間互動物件圖層"
+          className="absolute inset-0 w-full h-full"
         >
-          <rect
-            x="52"
-            y="96"
-            width="218"
-            height="170"
-            rx="10"
-            fill="url(#cottage-bedroom-wall)"
-            stroke={bedroomActive ? '#f472b6' : '#a78bfa'}
-            strokeOpacity={bedroomActive ? 1 : 0.55}
-            strokeWidth={bedroomActive ? 4 : 1.5}
-          />
-          {/* 高亮柔光層 */}
-          {bedroomActive && (
-            <rect
-              x="54"
-              y="98"
-              width="214"
-              height="166"
-              rx="8"
-              fill="#f472b6"
-              fillOpacity="0.1"
+          <defs>
+            <linearGradient id="cottage-bed-glow" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#f9a8d4" stopOpacity="0.34" />
+              <stop offset="100%" stopColor="#fde68a" stopOpacity="0.18" />
+            </linearGradient>
+            <linearGradient id="cottage-study-glow" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#fde047" stopOpacity="0.36" />
+              <stop offset="100%" stopColor="#fb923c" stopOpacity="0.14" />
+            </linearGradient>
+            <linearGradient id="cottage-bath-glow" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#7dd3fc" stopOpacity="0.38" />
+              <stop offset="100%" stopColor="#fef08a" stopOpacity="0.22" />
+            </linearGradient>
+            <linearGradient id="cottage-laundry-glow" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#6ee7b7" stopOpacity="0.32" />
+              <stop offset="100%" stopColor="#fde68a" stopOpacity="0.16" />
+            </linearGradient>
+            <radialGradient id="cottage-lamp-beam" cx="50%" cy="15%" r="85%">
+              <stop offset="0%" stopColor="#fef08a" stopOpacity="0.62" />
+              <stop offset="65%" stopColor="#fde68a" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#fde68a" stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id="cottage-game-aura" cx="50%" cy="50%" r="55%">
+              <stop offset="0%" stopColor="#c4b5fd" stopOpacity="0.72" />
+              <stop offset="65%" stopColor="#f472b6" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#f472b6" stopOpacity="0" />
+            </radialGradient>
+            <filter id="cottage-soft-glow" x="-25%" y="-25%" width="150%" height="150%">
+              <feGaussianBlur stdDeviation="5" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+            <filter id="cottage-icon-shadow" x="-30%" y="-30%" width="160%" height="160%">
+              <feDropShadow dx="0" dy="3" stdDeviation="3" floodColor="#4a2816" floodOpacity="0.4" />
+            </filter>
+          </defs>
+
+          {/* ==================== 區域 1：臥室（床 + 錢包） ==================== */}
+          <g data-room="bedroom" data-highlighted={bedroomActive ? 'true' : 'false'}>
+            {/* 臥室區域透視高亮框 */}
+            <polygon
+              points="0,248 338,242 504,454 696,592 668,722 252,854 0,664"
+              fill={bedroomActive ? 'url(#cottage-bed-glow)' : 'none'}
+              stroke={bedroomActive ? '#fbcfe8' : 'transparent'}
+              strokeWidth={bedroomActive ? 4 : 0}
+              strokeDasharray={bedroomActive ? '12 8' : undefined}
               pointerEvents="none"
             />
-          )}
-          {/* 木地板 */}
-          <rect x="54" y="238" width="214" height="26" rx="4" fill="#5c4338" opacity="0.85" />
-          <line x1="54" y1="238" x2="268" y2="238" stroke="#a78bfa" strokeOpacity="0.35" strokeWidth="1" />
 
-          {/* 房名牌 */}
-          <rect
-            x="130"
-            y="102"
-            width="62"
-            height="22"
-            rx="11"
-            fill={bedroomActive ? '#db2777' : '#2e1f47'}
-            stroke={bedroomActive ? '#fbcfe8' : '#c4b5fd'}
-            strokeWidth="1.2"
-          />
-          <text x="161" y="117" textAnchor="middle" fill="#fdf4ff" fontSize="12" fontWeight="600">
-            臥室
-          </text>
-
-          {/* 星空拱窗 */}
-          <rect x="64" y="114" width="44" height="46" rx="8" fill="url(#cottage-night-window)" stroke="#ddd6fe" strokeWidth="1.5" />
-          <circle cx="80" cy="130" r="6" fill="#fef08a" />
-          <circle cx="83" cy="128" r="5" fill="#1e1b4b" />
-          <circle cx="96" cy="126" r="1.4" fill="#fef9c3" />
-          <circle cx="92" cy="144" r="1.2" fill="#fbcfe8" />
-          <line x1="86" y1="114" x2="86" y2="160" stroke="#ddd6fe" strokeOpacity="0.55" strokeWidth="1" />
-          <line x1="64" y1="138" x2="108" y2="138" stroke="#ddd6fe" strokeOpacity="0.55" strokeWidth="1" />
-
-          {/* 牆上兩人小畫框 */}
-          <rect x="122" y="132" width="38" height="28" rx="4" fill="#fdf2f8" fillOpacity="0.16" stroke="#f9a8d4" strokeWidth="1.3" />
-          <path
-            d="M141 153 C136 149 134 145 137 143 C139 141.8 140.5 143.3 141 144.6 C141.5 143.3 143 141.8 145 143 C148 145 146 149 141 153 Z"
-            fill="#f472b6"
-          />
-
-          {/* 雙人溫馨床鋪（兩人份枕頭） */}
-          <rect x="64" y="176" width="108" height="14" rx="5" fill="#7c5547" stroke="#d6b4a1" strokeWidth="1" />
-          <rect x="66" y="186" width="104" height="54" rx="8" fill="#6d4c8c" stroke="#e9d5ff" strokeWidth="1.3" />
-          {/* 兩人枕頭 */}
-          <rect x="74" y="191" width="38" height="16" rx="6" fill="#fbcfe8" stroke="#fdf2f8" strokeWidth="1" />
-          <rect x="122" y="191" width="38" height="16" rx="6" fill="#fef3c7" stroke="#fffbeb" strokeWidth="1" />
-          {/* 暖棉被 */}
-          <rect x="68" y="208" width="100" height="30" rx="6" fill="#c084fc" fillOpacity="0.6" stroke="#f5d0fe" strokeWidth="1" />
-          <line x1="68" y1="216" x2="168" y2="216" stroke="#fdf4ff" strokeOpacity="0.55" strokeWidth="1.5" />
-
-          {/* 床頭櫃與小夜燈 */}
-          <rect x="184" y="198" width="70" height="44" rx="6" fill="#7c5547" stroke="#e7cbb8" strokeWidth="1.2" />
-          <line x1="184" y1="220" x2="254" y2="220" stroke="#5c3d32" strokeWidth="1.2" />
-          <circle cx="219" cy="210" r="2.2" fill="#fde68a" />
-          <circle cx="219" cy="231" r="2.2" fill="#fde68a" />
-          {/* 牆面小夜燈與層板 */}
-          <circle cx="240" cy="140" r="18" fill="url(#cottage-warm-lamp)" pointerEvents="none" />
-          <path d="M232 144 L248 144 L244 132 L236 132 Z" fill="#fef08a" stroke="#f59e0b" strokeWidth="1" />
-          <rect x="238.5" y="144" width="3" height="8" fill="#d6b4a1" />
-          <rect x="224" y="152" width="32" height="4" rx="2" fill="#8d6346" stroke="#d6b4a1" strokeWidth="0.8" />
-
-          {/* 可互動物件：錢包 */}
-          <g
-            role="button"
-            tabIndex={0}
-            aria-label="錢包"
-            aria-pressed={walletActive}
-            data-object="wallet"
-            data-active={walletActive ? 'true' : 'false'}
-            onClick={() => handleSelect('wallet')}
-            onKeyDown={handleKeyDown('wallet')}
-            className="cursor-pointer outline-none"
-          >
-            <rect
-              data-hitbox="wallet"
-              x="182"
-              y="156"
-              width="74"
-              height="60"
-              rx="10"
-              fill={walletActive ? 'rgba(253, 224, 71, 0.16)' : 'transparent'}
-              stroke={walletActive ? '#fde047' : 'transparent'}
-              strokeWidth={walletActive ? 2.5 : 1.5}
-              strokeDasharray={walletActive ? '5 3' : undefined}
-            />
-            {/* 探出的粉色小卡片 */}
-            <rect x="200" y="164" width="24" height="12" rx="2" fill="#f9a8d4" stroke="#fdf2f8" strokeWidth="1" />
-            {/* 皮革錢包主體 */}
-            <rect x="194" y="170" width="46" height="28" rx="6" fill="#b45309" stroke="#fcd34d" strokeWidth="1.6" />
-            <rect x="198" y="174" width="38" height="20" rx="4" fill="none" stroke="#fde68a" strokeOpacity="0.45" strokeDasharray="3 2" />
-            {/* 金屬扣片 */}
-            <rect x="225" y="179" width="17" height="10" rx="4" fill="#d97706" stroke="#fde68a" strokeWidth="1.2" />
-            <circle cx="231" cy="184" r="2.5" fill="#fef08a" />
-            {/* 啟動閃光 */}
-            {walletActive && (
-              <g pointerEvents="none">
-                <circle cx="192" cy="166" r="3" fill="#fef08a" />
-                <circle cx="245" cy="167" r="2.5" fill="#fbcfe8" />
-                <path d="M217 159 L219 163 L223 164 L219 165 L217 169 L215 165 L211 164 L215 163 Z" fill="#fde047" />
-              </g>
-            )}
-            {/* 物件標籤 */}
-            <rect
-              x="198"
-              y="201"
-              width="42"
-              height="16"
-              rx="8"
-              fill={walletActive ? '#f59e0b' : '#2e1f47'}
-              fillOpacity="0.92"
-              stroke={walletActive ? '#fef08a' : '#fcd34d'}
-              strokeWidth="1"
-            />
-            <text x="219" y="212" textAnchor="middle" fill={walletActive ? '#1e1b2e' : '#fef3c7'} fontSize="10" fontWeight="600">
-              錢包
-            </text>
-          </g>
-        </g>
-
-        {/* ==================== 上層中：浴室 ==================== */}
-        <g
-          data-room="bathroom"
-          data-highlighted={bathroomActive ? 'true' : 'false'}
-        >
-          <rect
-            x="290"
-            y="96"
-            width="220"
-            height="170"
-            rx="10"
-            fill="url(#cottage-bathroom-wall)"
-            stroke={bathroomActive ? '#38bdf8' : '#7dd3fc'}
-            strokeOpacity={bathroomActive ? 1 : 0.55}
-            strokeWidth={bathroomActive ? 4 : 1.5}
-          />
-          {bathroomActive && (
-            <rect
-              x="292"
-              y="98"
-              width="216"
-              height="166"
-              rx="8"
-              fill="#38bdf8"
-              fillOpacity="0.1"
-              pointerEvents="none"
-            />
-          )}
-          {/* 磁磚地板與牆磚線條 */}
-          <line x1="292" y1="150" x2="508" y2="150" stroke="#7dd3fc" strokeOpacity="0.16" strokeWidth="1" />
-          <line x1="292" y1="196" x2="508" y2="196" stroke="#7dd3fc" strokeOpacity="0.16" strokeWidth="1" />
-          <rect x="292" y="238" width="216" height="26" rx="4" fill="#33536b" opacity="0.85" />
-
-          {/* 房名牌 */}
-          <rect
-            x="369"
-            y="102"
-            width="62"
-            height="22"
-            rx="11"
-            fill={bathroomActive ? '#0284c7' : '#163042'}
-            stroke={bathroomActive ? '#bae6fd' : '#7dd3fc'}
-            strokeWidth="1.2"
-          />
-          <text x="400" y="117" textAnchor="middle" fill="#e0f2fe" fontSize="12" fontWeight="600">
-            浴室
-          </text>
-
-          {/* 兩人份掛毛巾 */}
-          <line x1="306" y1="130" x2="364" y2="130" stroke="#cbd5e1" strokeWidth="2.5" strokeLinecap="round" />
-          <rect x="312" y="131" width="20" height="28" rx="4" fill="#f9a8d4" stroke="#fdf2f8" strokeWidth="1" />
-          <rect x="338" y="131" width="20" height="28" rx="4" fill="#93c5fd" stroke="#eff6ff" strokeWidth="1" />
-
-          {/* 圓拱梳妝鏡 */}
-          <rect x="434" y="112" width="46" height="36" rx="14" fill="#bae6fd" fillOpacity="0.28" stroke="#e0f2fe" strokeWidth="1.8" />
-          <line x1="444" y1="120" x2="454" y2="130" stroke="#ffffff" strokeOpacity="0.5" strokeWidth="2" strokeLinecap="round" />
-          <line x1="452" y1="118" x2="458" y2="124" stroke="#ffffff" strokeOpacity="0.35" strokeWidth="1.5" strokeLinecap="round" />
-
-          {/* 泡泡浴缸與小黃鴨 */}
-          <rect x="304" y="188" width="110" height="50" rx="18" fill="#e0f2fe" fillOpacity="0.9" stroke="#7dd3fc" strokeWidth="2" />
-          <rect x="312" y="196" width="94" height="22" rx="10" fill="#38bdf8" fillOpacity="0.38" />
-          {/* 泡泡與水龍頭 */}
-          <circle cx="326" cy="194" r="7" fill="#f0f9ff" opacity="0.9" />
-          <circle cx="340" cy="191" r="8" fill="#f0f9ff" opacity="0.92" />
-          <circle cx="354" cy="195" r="6" fill="#f0f9ff" opacity="0.88" />
-          {/* 小黃鴨 */}
-          <circle cx="378" cy="193" r="6" fill="#fde047" />
-          <circle cx="383" cy="187" r="4" fill="#fde047" />
-          <polygon points="386,187 391,188.5 386,190" fill="#f97316" />
-          {/* 腳踏墊 */}
-          <rect x="328" y="244" width="60" height="12" rx="6" fill="#f472b6" fillOpacity="0.55" stroke="#fbcfe8" strokeWidth="1" />
-
-          {/* 可互動物件：吹風機 */}
-          <g
-            role="button"
-            tabIndex={0}
-            aria-label="吹風機"
-            aria-pressed={hairdryerActive}
-            data-object="hairdryer"
-            data-active={hairdryerActive ? 'true' : 'false'}
-            onClick={() => handleSelect('hairdryer')}
-            onKeyDown={handleKeyDown('hairdryer')}
-            className="cursor-pointer outline-none"
-          >
-            <rect
-              data-hitbox="hairdryer"
-              x="420"
-              y="152"
-              width="80"
-              height="74"
-              rx="10"
-              fill={hairdryerActive ? 'rgba(253, 224, 71, 0.16)' : 'transparent'}
-              stroke={hairdryerActive ? '#fde047' : 'transparent'}
-              strokeWidth={hairdryerActive ? 2.5 : 1.5}
-              strokeDasharray={hairdryerActive ? '5 3' : undefined}
-            />
-            {/* 吹風機機身與握把 */}
-            <path
-              d="M440 166 L474 166 C480 166 483 170 483 175 C483 180 480 184 474 184 L462 184 L465 202 C465.5 205 463 207 460 207 L454 207 C451 207 449 205 449 202 L448 184 L440 184 Z"
-              fill="#f472b6"
-              stroke="#fdf2f8"
-              strokeWidth="1.6"
-              strokeLinejoin="round"
-            />
-            {/* 風嘴與後網 */}
-            <rect x="433" y="168" width="8" height="14" rx="2" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="1" />
-            <circle cx="474" cy="175" r="4.5" fill="#be185d" stroke="#fbcfe8" strokeWidth="1" />
-            {/* 啟動暖風波紋 */}
-            {hairdryerActive && (
-              <g pointerEvents="none">
-                <path d="M423 170 Q427 167 431 170" fill="none" stroke="#fef08a" strokeWidth="2" strokeLinecap="round" />
-                <path d="M421 176 Q426 173 431 176" fill="none" stroke="#bae6fd" strokeWidth="2" strokeLinecap="round" />
-                <path d="M424 182 Q427 179 431 182" fill="none" stroke="#fef08a" strokeWidth="2" strokeLinecap="round" />
-              </g>
-            )}
-            {/* 物件標籤 */}
-            <rect
-              x="434"
-              y="209"
-              width="52"
-              height="16"
-              rx="8"
-              fill={hairdryerActive ? '#f59e0b' : '#163042'}
-              fillOpacity="0.92"
-              stroke={hairdryerActive ? '#fef08a' : '#7dd3fc'}
-              strokeWidth="1"
-            />
-            <text x="460" y="220" textAnchor="middle" fill={hairdryerActive ? '#1e1b2e' : '#e0f2fe'} fontSize="10" fontWeight="600">
-              吹風機
-            </text>
-          </g>
-        </g>
-
-        {/* ==================== 上層右：書房 ==================== */}
-        <g
-          data-room="study"
-          data-highlighted={studyActive ? 'true' : 'false'}
-        >
-          <rect
-            x="530"
-            y="96"
-            width="218"
-            height="170"
-            rx="10"
-            fill="url(#cottage-study-wall)"
-            stroke={studyActive ? '#fbbf24' : '#fcd34d'}
-            strokeOpacity={studyActive ? 1 : 0.55}
-            strokeWidth={studyActive ? 4 : 1.5}
-          />
-          {studyActive && (
-            <rect
-              x="532"
-              y="98"
-              width="214"
-              height="166"
-              rx="8"
-              fill="#fbbf24"
-              fillOpacity="0.1"
-              pointerEvents="none"
-            />
-          )}
-          {/* 木地板 */}
-          <rect x="532" y="238" width="214" height="26" rx="4" fill="#5e4531" opacity="0.88" />
-
-          {/* 房名牌 */}
-          <rect
-            x="608"
-            y="102"
-            width="62"
-            height="22"
-            rx="11"
-            fill={studyActive ? '#d97706' : '#3d2c1e'}
-            stroke={studyActive ? '#fef08a' : '#fcd34d'}
-            strokeWidth="1.2"
-          />
-          <text x="639" y="117" textAnchor="middle" fill="#fef3c7" fontSize="12" fontWeight="600">
-            書房
-          </text>
-
-          {/* 溫馨書架 */}
-          <rect x="542" y="128" width="48" height="110" rx="5" fill="#6b4b32" stroke="#d6b494" strokeWidth="1.2" />
-          <line x1="544" y1="158" x2="588" y2="158" stroke="#473020" strokeWidth="2" />
-          <line x1="544" y1="188" x2="588" y2="188" stroke="#473020" strokeWidth="2" />
-          <line x1="544" y1="216" x2="588" y2="216" stroke="#473020" strokeWidth="2" />
-          {/* 彩色書本 */}
-          <rect x="548" y="137" width="8" height="20" rx="1.5" fill="#f472b6" />
-          <rect x="558" y="140" width="7" height="17" rx="1.5" fill="#60a5fa" />
-          <rect x="567" y="135" width="9" height="22" rx="1.5" fill="#fbbf24" />
-          <rect x="549" y="166" width="9" height="21" rx="1.5" fill="#34d399" />
-          <rect x="560" y="170" width="8" height="17" rx="1.5" fill="#c084fc" />
-          <rect x="571" y="168" width="10" height="19" rx="1.5" fill="#fb7185" />
-          <rect x="550" y="196" width="11" height="19" rx="1.5" fill="#93c5fd" />
-          <rect x="564" y="198" width="14" height="17" rx="1.5" fill="#fde68a" />
-
-          {/* 可互動物件：書桌 */}
-          <g
-            role="button"
-            tabIndex={0}
-            aria-label="書桌"
-            aria-pressed={deskActive}
-            data-object="desk"
-            data-active={deskActive ? 'true' : 'false'}
-            onClick={() => handleSelect('desk')}
-            onKeyDown={handleKeyDown('desk')}
-            className="cursor-pointer outline-none"
-          >
-            <rect
-              data-hitbox="desk"
-              x="598"
-              y="134"
-              width="140"
-              height="108"
-              rx="10"
-              fill={deskActive ? 'rgba(253, 224, 71, 0.14)' : 'transparent'}
-              stroke={deskActive ? '#fde047' : 'transparent'}
-              strokeWidth={deskActive ? 2.5 : 1.5}
-              strokeDasharray={deskActive ? '5 3' : undefined}
-            />
-            {/* 啟動桌燈暖光束 */}
-            {deskActive && (
+            {/* 核心互動物件：臥室的床 */}
+            <g
+              role="button"
+              tabIndex={0}
+              aria-label="臥室的床"
+              aria-pressed={bedActive}
+              data-object="bed"
+              data-active={bedActive ? 'true' : 'false'}
+              onClick={() => handleSelect('bed')}
+              onKeyDown={handleKeyDown('bed')}
+              onMouseEnter={() => setHoveredId('bed')}
+              onMouseLeave={() => setHoveredId((h) => (h === 'bed' ? null : h))}
+              className="cursor-pointer outline-none"
+            >
               <polygon
-                points="712,158 672,190 732,190"
-                fill="#fef08a"
-                fillOpacity="0.28"
-                pointerEvents="none"
+                data-hitbox="bed"
+                points="0,308 330,256 346,368 682,584 654,656 266,794 0,602"
+                fill={
+                  bedActive
+                    ? 'rgba(251, 207, 232, 0.24)'
+                    : bedHover
+                      ? 'rgba(254, 243, 199, 0.14)'
+                      : 'rgba(255, 255, 255, 0.001)'
+                }
+                stroke={bedActive ? '#fde047' : bedHover ? '#fef3c7' : 'transparent'}
+                strokeWidth={bedActive ? 5 : bedHover ? 3 : 0}
+                strokeLinejoin="round"
+                filter={bedActive ? 'url(#cottage-soft-glow)' : undefined}
               />
-            )}
-            {/* 螢幕 / 筆電 */}
-            <rect x="634" y="148" width="54" height="34" rx="4" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.5" />
-            <rect x="639" y="153" width="44" height="24" rx="2" fill={deskActive ? '#38bdf8' : '#334155'} fillOpacity={deskActive ? 0.45 : 0.9} />
-            <rect x="655" y="182" width="12" height="6" fill="#94a3b8" />
-            {/* 桌燈 */}
-            <path d="M718 186 L718 158 L708 154" fill="none" stroke="#fcd34d" strokeWidth="2.2" strokeLinecap="round" />
-            <polygon points="702,156 716,156 712,148 706,148" fill="#fde047" />
-            {/* 兩人對杯 */}
-            <rect x="608" y="176" width="9" height="10" rx="2" fill="#f9a8d4" stroke="#fdf2f8" strokeWidth="0.9" />
-            <rect x="620" y="176" width="9" height="10" rx="2" fill="#fef3c7" stroke="#fffbeb" strokeWidth="0.9" />
-            {/* 書桌桌面與抽屜 */}
-            <rect x="604" y="186" width="128" height="12" rx="4" fill="#9a6b43" stroke="#fde68a" strokeWidth="1.2" />
-            <rect x="610" y="198" width="10" height="38" rx="2" fill="#7c5434" />
-            <rect x="702" y="198" width="24" height="38" rx="3" fill="#7c5434" stroke="#d6b494" strokeWidth="1" />
-            <circle cx="714" cy="211" r="2" fill="#fde68a" />
-            <circle cx="714" cy="226" r="2" fill="#fde68a" />
-            {/* 物件標籤 */}
-            <rect
-              x="644"
-              y="222"
-              width="48"
-              height="16"
-              rx="8"
-              fill={deskActive ? '#f59e0b' : '#3d2c1e'}
-              fillOpacity="0.92"
-              stroke={deskActive ? '#fef08a' : '#fcd34d'}
-              strokeWidth="1"
-            />
-            <text x="668" y="233" textAnchor="middle" fill={deskActive ? '#1e1b2e' : '#fef3c7'} fontSize="10" fontWeight="600">
-              書桌
-            </text>
-          </g>
-        </g>
 
-        {/* ==================== 下層：曬衣間 ==================== */}
-        <g
-          data-room="laundry"
-          data-highlighted={laundryActive ? 'true' : 'false'}
-        >
-          <rect
-            x="52"
-            y="290"
-            width="696"
-            height="196"
-            rx="10"
-            fill="url(#cottage-laundry-wall)"
-            stroke={laundryActive ? '#34d399' : '#6ee7b7'}
-            strokeOpacity={laundryActive ? 1 : 0.55}
-            strokeWidth={laundryActive ? 4 : 1.5}
-          />
-          {laundryActive && (
-            <rect
-              x="54"
-              y="292"
-              width="692"
-              height="192"
-              rx="8"
-              fill="#34d399"
-              fillOpacity="0.09"
+              {/* 純圖標指示徽章：彎月與小星星（無文字） */}
+              <g
+                transform="translate(218, 466)"
+                filter="url(#cottage-icon-shadow)"
+                opacity={bedActive ? 1 : bedHover ? 0.96 : 0.84}
+              >
+                <circle
+                  cx="0"
+                  cy="0"
+                  r={bedActive ? 30 : 25}
+                  fill={bedActive ? '#fff7ed' : '#fff8ee'}
+                  fillOpacity={bedActive ? 0.96 : 0.86}
+                  stroke={bedActive ? '#f472b6' : '#8c5a3c'}
+                  strokeWidth={bedActive ? 3.5 : 2.5}
+                />
+                {/* 彎月圖標 */}
+                <path
+                  d="M4 -12 A12 12 0 1 0 12 8 A9.5 9.5 0 1 1 4 -12 Z"
+                  fill={bedActive ? '#f59e0b' : '#e08e45'}
+                  stroke="#6b3f2b"
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                />
+                {/* 小星星 */}
+                <path
+                  d="M9 -10 L11 -6 L15 -4 L11 -2 L9 2 L7 -2 L3 -4 L7 -6 Z"
+                  fill="#f472b6"
+                />
+              </g>
+
+              {/* 點擊臥室的床後的視覺高亮特效：星塵與暖色光暈 */}
+              {bedActive && (
+                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
+                  <ellipse cx="320" cy="540" rx="190" ry="90" fill="#f9a8d4" fillOpacity="0.16" />
+                  <path
+                    d="M118 338 L124 352 L138 358 L124 364 L118 378 L112 364 L98 358 L112 352 Z"
+                    fill="#fef08a"
+                  />
+                  <path
+                    d="M446 492 L451 504 L463 509 L451 514 L446 526 L441 514 L429 509 L441 504 Z"
+                    fill="#fbcfe8"
+                  />
+                  <circle cx="282" cy="404" r="6" fill="#fef08a" opacity="0.92" />
+                  <circle cx="386" cy="574" r="5" fill="#fbcfe8" opacity="0.9" />
+                  <path
+                    d="M520 554 C510 544 506 534 514 530 C518 528 521 531 523 534 C525 531 528 528 532 530 C540 534 536 544 523 554 Z"
+                    fill="#f472b6"
+                    opacity="0.92"
+                  />
+                </g>
+              )}
+            </g>
+
+            {/* 互動物件：錢包（置於床頭櫃上，手繪風格純圖標） */}
+            <g
+              role="button"
+              tabIndex={0}
+              aria-label="錢包"
+              aria-pressed={walletActive}
+              data-object="wallet"
+              data-active={walletActive ? 'true' : 'false'}
+              onClick={() => handleSelect('wallet')}
+              onKeyDown={handleKeyDown('wallet')}
+              onMouseEnter={() => setHoveredId('wallet')}
+              onMouseLeave={() => setHoveredId((h) => (h === 'wallet' ? null : h))}
+              className="cursor-pointer outline-none"
+            >
+              <polygon
+                data-hitbox="wallet"
+                points="348,308 492,292 492,438 352,436"
+                fill={
+                  walletActive
+                    ? 'rgba(253, 224, 71, 0.24)'
+                    : walletHover
+                      ? 'rgba(254, 243, 199, 0.16)'
+                      : 'rgba(255, 255, 255, 0.001)'
+                }
+                stroke={walletActive ? '#fde047' : walletHover ? '#fde68a' : 'transparent'}
+                strokeWidth={walletActive ? 4 : walletHover ? 2.5 : 0}
+                strokeLinejoin="round"
+              />
+              {/* 融合房間畫風的可愛小皮革錢包圖標 */}
+              <g transform="translate(422, 376)" filter="url(#cottage-icon-shadow)">
+                <rect
+                  x="-26"
+                  y="-17"
+                  width="52"
+                  height="34"
+                  rx="8"
+                  fill={walletActive ? '#f59e0b' : '#c97b42'}
+                  stroke="#6b3f2b"
+                  strokeWidth="2.4"
+                />
+                {/* 粉色小卡片探頭 */}
+                <rect
+                  x="-16"
+                  y="-24"
+                  width="24"
+                  height="11"
+                  rx="3"
+                  fill="#f9a8d4"
+                  stroke="#6b3f2b"
+                  strokeWidth="1.8"
+                />
+                {/* 縫線與金扣 */}
+                <rect
+                  x="-21"
+                  y="-12"
+                  width="42"
+                  height="24"
+                  rx="5"
+                  fill="none"
+                  stroke="#fde68a"
+                  strokeOpacity="0.65"
+                  strokeDasharray="4 3"
+                  strokeWidth="1.4"
+                />
+                <rect
+                  x="7"
+                  y="-6"
+                  width="20"
+                  height="12"
+                  rx="5"
+                  fill="#eab308"
+                  stroke="#6b3f2b"
+                  strokeWidth="2"
+                />
+                <circle cx="15" cy="0" r="2.8" fill="#fef9c3" />
+              </g>
+              {walletActive && (
+                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
+                  <path
+                    d="M422 328 L426 338 L436 342 L426 346 L422 356 L418 346 L408 342 L418 338 Z"
+                    fill="#fef08a"
+                  />
+                  <circle cx="384" cy="354" r="5" fill="#fde047" />
+                  <circle cx="462" cy="350" r="4.5" fill="#fbcfe8" />
+                </g>
+              )}
+            </g>
+          </g>
+
+          {/* ==================== 區域 2：書房（書桌 + 書桌遊戲選項） ==================== */}
+          <g data-room="study" data-highlighted={studyActive ? 'true' : 'false'}>
+            {/* 書房區域透視高亮框 */}
+            <polygon
+              points="434,244 822,208 818,414 558,484 438,402"
+              fill={studyActive ? 'url(#cottage-study-glow)' : 'none'}
+              stroke={studyActive ? '#fde047' : 'transparent'}
+              strokeWidth={studyActive ? 4 : 0}
+              strokeDasharray={studyActive ? '12 8' : undefined}
               pointerEvents="none"
             />
-          )}
-          {/* 淺木質陽台地板 */}
-          <rect x="54" y="446" width="692" height="38" rx="4" fill="#52463a" opacity="0.86" />
-          <line x1="54" y1="446" x2="746" y2="446" stroke="#6ee7b7" strokeOpacity="0.35" strokeWidth="1" />
 
-          {/* 房名牌 */}
-          <rect
-            x="362"
-            y="296"
-            width="76"
-            height="22"
-            rx="11"
-            fill={laundryActive ? '#059669' : '#14332b'}
-            stroke={laundryActive ? '#a7f3d0' : '#6ee7b7'}
-            strokeWidth="1.2"
-          />
-          <text x="400" y="311" textAnchor="middle" fill="#d1fae5" fontSize="12" fontWeight="600">
-            曬衣間
-          </text>
+            {/* 互動物件：書桌 */}
+            <g
+              role="button"
+              tabIndex={0}
+              aria-label="書桌"
+              aria-pressed={deskActive}
+              data-object="desk"
+              data-active={deskActive ? 'true' : 'false'}
+              onClick={() => handleSelect('desk')}
+              onKeyDown={handleKeyDown('desk')}
+              onMouseEnter={() => setHoveredId('desk')}
+              onMouseLeave={() => setHoveredId((h) => (h === 'desk' ? null : h))}
+              className="cursor-pointer outline-none"
+            >
+              <polygon
+                data-hitbox="desk"
+                points="442,262 812,226 806,404 560,470 444,392"
+                fill={
+                  deskActive
+                    ? 'rgba(253, 224, 71, 0.22)'
+                    : deskHover
+                      ? 'rgba(254, 243, 199, 0.14)'
+                      : 'rgba(255, 255, 255, 0.001)'
+                }
+                stroke={deskActive ? '#fde047' : deskHover ? '#fef08a' : 'transparent'}
+                strokeWidth={deskActive ? 4.5 : deskHover ? 2.5 : 0}
+                strokeLinejoin="round"
+                filter={deskActive ? 'url(#cottage-soft-glow)' : undefined}
+              />
+              {/* 桌燈開啟的柔暖光束 */}
+              {deskActive && (
+                <g pointerEvents="none">
+                  <polygon points="658,158 538,318 764,312" fill="url(#cottage-lamp-beam)" />
+                  <circle cx="654" cy="158" r="14" fill="#fef08a" opacity="0.82" filter="url(#cottage-soft-glow)" />
+                  <path
+                    d="M578 242 L582 250 L590 254 L582 258 L578 266 L574 258 L566 254 L574 250 Z"
+                    fill="#fef08a"
+                  />
+                </g>
+              )}
+            </g>
 
-          {/* 陽光大陽台窗景 */}
-          <rect x="242" y="324" width="240" height="84" rx="8" fill="url(#cottage-sky-window)" stroke="#a7f3d0" strokeOpacity="0.55" strokeWidth="1.5" />
-          <line x1="322" y1="324" x2="322" y2="408" stroke="#a7f3d0" strokeOpacity="0.4" strokeWidth="1.2" />
-          <line x1="402" y1="324" x2="402" y2="408" stroke="#a7f3d0" strokeOpacity="0.4" strokeWidth="1.2" />
-          {/* 柔暖光束 */}
-          <polygon points="270,326 330,326 290,446 226,446" fill="#fef08a" fillOpacity="0.07" pointerEvents="none" />
+            {/* 核心互動物件：書桌遊戲選項（純插畫風遊戲手把圖標，不顯示任何文字） */}
+            <g
+              role="button"
+              tabIndex={0}
+              aria-label="書桌遊戲選項"
+              aria-pressed={deskGameActive}
+              data-object="desk-game"
+              data-option="game"
+              data-active={deskGameActive ? 'true' : 'false'}
+              onClick={() => handleSelect('desk-game')}
+              onKeyDown={handleKeyDown('desk-game')}
+              onMouseEnter={() => setHoveredId('desk-game')}
+              onMouseLeave={() => setHoveredId((h) => (h === 'desk-game' ? null : h))}
+              className="cursor-pointer outline-none"
+            >
+              {/* 點擊熱區 */}
+              <rect
+                data-hitbox="desk-game"
+                x="574"
+                y="196"
+                width="126"
+                height="98"
+                rx="24"
+                fill={
+                  deskGameActive
+                    ? 'rgba(196, 181, 253, 0.34)'
+                    : deskGameHover
+                      ? 'rgba(255, 247, 237, 0.28)'
+                      : 'rgba(255, 255, 255, 0.001)'
+                }
+                stroke={deskGameActive ? '#fde047' : deskGameHover ? '#f9a8d4' : 'transparent'}
+                strokeWidth={deskGameActive ? 4 : deskGameHover ? 2.5 : 0}
+              />
 
-          {/* 右下溫馨休憩角落（留白柔和，不遮擋前景桌寵） */}
-          <ellipse cx="634" cy="462" rx="74" ry="14" fill="#f9a8d4" fillOpacity="0.28" stroke="#fbcfe8" strokeOpacity="0.45" strokeWidth="1.2" />
-          {/* 編織洗衣籃 */}
-          <path d="M518 416 L562 416 L556 452 L524 452 Z" fill="#c28e5a" stroke="#fde68a" strokeWidth="1.3" />
-          <line x1="522" y1="428" x2="558" y2="428" stroke="#8c5e34" strokeWidth="1.2" />
-          <line x1="524" y1="440" x2="556" y2="440" stroke="#8c5e34" strokeWidth="1.2" />
-          <ellipse cx="540" cy="415" rx="18" ry="6" fill="#e9d5ff" opacity="0.85" />
-          {/* 貓咪軟墊 */}
-          <ellipse cx="614" cy="444" rx="26" ry="11" fill="#f472b6" fillOpacity="0.5" stroke="#fbcfe8" strokeWidth="1.2" />
-          {/* 溫馨植栽 */}
-          <rect x="692" y="422" width="28" height="28" rx="5" fill="#b45309" stroke="#fcd34d" strokeWidth="1.2" />
-          <ellipse cx="696" cy="410" rx="10" ry="16" fill="#34d399" transform="rotate(-24 696 410)" />
-          <ellipse cx="716" cy="410" rx="10" ry="16" fill="#10b981" transform="rotate(24 716 410)" />
-          <ellipse cx="706" cy="400" rx="9" ry="16" fill="#6ee7b7" />
+              {/* 啟動時的發光遊戲光環 */}
+              {deskGameActive && (
+                <circle
+                  cx="637"
+                  cy="245"
+                  r="58"
+                  fill="url(#cottage-game-aura)"
+                  pointerEvents="none"
+                />
+              )}
 
-          {/* 可互動物件：洗衣機 */}
-          <g
-            role="button"
-            tabIndex={0}
-            aria-label="洗衣機"
-            aria-pressed={washerActive}
-            data-object="washer"
-            data-active={washerActive ? 'true' : 'false'}
-            onClick={() => handleSelect('washer')}
-            onKeyDown={handleKeyDown('washer')}
-            className="cursor-pointer outline-none"
-          >
-            <rect
-              data-hitbox="washer"
-              x="76"
-              y="324"
-              width="124"
-              height="152"
-              rx="12"
-              fill={washerActive ? 'rgba(253, 224, 71, 0.16)' : 'transparent'}
-              stroke={washerActive ? '#fde047' : 'transparent'}
-              strokeWidth={washerActive ? 2.5 : 1.5}
-              strokeDasharray={washerActive ? '5 3' : undefined}
-            />
-            {/* 洗衣機上方洗衣精瓶 */}
-            <rect x="150" y="330" width="18" height="22" rx="4" fill="#60a5fa" stroke="#dbeafe" strokeWidth="1" />
-            <rect x="155" y="326" width="8" height="5" rx="1.5" fill="#f472b6" />
-            {/* 滾筒洗衣機本體 */}
-            <rect x="90" y="352" width="96" height="100" rx="12" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="2" />
-            {/* 控制面板 */}
-            <rect x="96" y="358" width="84" height="16" rx="5" fill="#cbd5e1" />
-            <rect x="102" y="362" width="24" height="8" rx="2" fill="#94a3b8" />
-            <circle cx="144" cy="366" r="4.5" fill="#475569" stroke="#f8fafc" strokeWidth="1" />
-            <circle cx="160" cy="366" r="2.5" fill={washerActive ? '#22c55e' : '#38bdf8'} />
-            <circle cx="170" cy="366" r="2.5" fill="#f472b6" />
-            {/* 滾筒玻璃門 */}
-            <circle cx="138" cy="412" r="28" fill="#1e293b" stroke="#64748b" strokeWidth="4" />
-            <circle cx="138" cy="412" r="21" fill="#0f172a" stroke="#94a3b8" strokeWidth="1.5" />
-            {/* 滾筒內水波與衣物 */}
-            <path d="M120 416 Q129 410 138 416 T156 416 A20 20 0 0 1 120 416 Z" fill="#38bdf8" fillOpacity="0.65" />
-            <circle cx="132" cy="420" r="6" fill="#f9a8d4" opacity="0.85" />
-            <circle cx="145" cy="421" r="5" fill="#c4b5fd" opacity="0.85" />
-            {/* 啟動時滾筒泡泡 */}
-            {washerActive && (
-              <g pointerEvents="none">
-                <circle cx="128" cy="404" r="3.5" fill="#f0f9ff" opacity="0.9" />
-                <circle cx="142" cy="399" r="4.5" fill="#e0f2fe" opacity="0.92" />
-                <circle cx="150" cy="408" r="3" fill="#fef08a" opacity="0.9" />
-                <path d="M124 398 A16 16 0 0 1 151 398" fill="none" stroke="#fde047" strokeWidth="2" strokeLinecap="round" />
+              {/* 圓潤溫馨插畫風遊戲手把／掌機圖標（完全無文字） */}
+              <g
+                transform={deskGameActive ? 'translate(637, 244) scale(1.1)' : deskGameHover ? 'translate(637, 245) scale(1.05)' : 'translate(637, 246)'}
+                filter="url(#cottage-icon-shadow)"
+              >
+                {/* 柔光圓底徽章，與房間暖木色調融合 */}
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="40"
+                  fill={deskGameActive ? '#fff7ed' : '#fff4e6'}
+                  fillOpacity={deskGameActive ? 0.98 : 0.9}
+                  stroke={deskGameActive ? '#a855f7' : '#8c5a3c'}
+                  strokeWidth={deskGameActive ? 3.5 : 2.6}
+                />
+                {/* 手把主體（粉紫奶油配色，呼應西雅立繪與暖色房間） */}
+                <path
+                  d="M-24 -6 C-24 -15 -16 -19 -8 -19 L8 -19 C16 -19 24 -15 24 -6 L28 11 C30 19 24 25 18 23 C14 22 11 16 8 13 L-8 13 C-11 16 -14 22 -18 23 C-24 25 -30 19 -28 11 Z"
+                  fill={deskGameActive ? '#c4b5fd' : '#e9d5ff'}
+                  stroke="#6b3f2b"
+                  strokeWidth="2.4"
+                  strokeLinejoin="round"
+                />
+                {/* 中央發光迷你螢幕 */}
+                <rect
+                  x="-9"
+                  y="-13"
+                  width="18"
+                  height="13"
+                  rx="3.5"
+                  fill={deskGameActive ? '#38bdf8' : '#7dd3fc'}
+                  stroke="#6b3f2b"
+                  strokeWidth="1.7"
+                />
+                {/* 螢幕裡的小愛心像素光點 */}
+                <path
+                  d="M0 -4 C-3 -6.5 -4.2 -8.8 -2.3 -10 C-1.2 -10.6 -0.3 -9.8 0 -9.1 C0.3 -9.8 1.2 -10.6 2.3 -10 C4.2 -8.8 3 -6.5 0 -4 Z"
+                  fill="#fef08a"
+                />
+                {/* 左側十字方向鍵（純幾何矩形） */}
+                <rect x="-21" y="-5" width="9" height="3.6" rx="1.4" fill="#6b3f2b" />
+                <rect x="-18.3" y="-7.7" width="3.6" height="9" rx="1.4" fill="#6b3f2b" />
+                {/* 右側彩色寶石圓鍵（純圓形，無英文字母） */}
+                <circle cx="14.5" cy="-6.5" r="3" fill="#f472b6" stroke="#6b3f2b" strokeWidth="1.2" />
+                <circle cx="20.5" cy="-1.5" r="3" fill="#fbbf24" stroke="#6b3f2b" strokeWidth="1.2" />
+                <circle cx="14.5" cy="3.5" r="2.6" fill="#34d399" stroke="#6b3f2b" strokeWidth="1.2" />
               </g>
-            )}
-            {/* 物件標籤 */}
-            <rect
-              x="110"
-              y="456"
-              width="56"
-              height="16"
-              rx="8"
-              fill={washerActive ? '#f59e0b' : '#14332b'}
-              fillOpacity="0.92"
-              stroke={washerActive ? '#fef08a' : '#6ee7b7'}
-              strokeWidth="1"
-            />
-            <text x="138" y="467" textAnchor="middle" fill={washerActive ? '#1e1b2e' : '#d1fae5'} fontSize="10" fontWeight="600">
-              洗衣機
-            </text>
+
+              {/* 啟動遊戲選項時的彩星與愛心特效 */}
+              {deskGameActive && (
+                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
+                  <path
+                    d="M588 206 L592 215 L601 219 L592 223 L588 232 L584 223 L575 219 L584 215 Z"
+                    fill="#fef08a"
+                  />
+                  <path
+                    d="M686 200 L690 208 L698 211 L690 214 L686 222 L682 214 L674 211 L682 208 Z"
+                    fill="#f472b6"
+                  />
+                  <path
+                    d="M637 188 C629 180 626 172 632 169 C635 167.5 636.8 170 637 172 C637.2 170 639 167.5 642 169 C648 172 645 180 637 188 Z"
+                    fill="#f472b6"
+                  />
+                  <circle cx="692" cy="272" r="4.5" fill="#7dd3fc" />
+                  <circle cx="584" cy="274" r="4" fill="#c4b5fd" />
+                </g>
+              )}
+            </g>
           </g>
 
-          {/* 可互動物件：曬衣架 */}
-          <g
-            role="button"
-            tabIndex={0}
-            aria-label="曬衣架"
-            aria-pressed={clotheslineActive}
-            data-object="clothesline"
-            data-active={clotheslineActive ? 'true' : 'false'}
-            onClick={() => handleSelect('clothesline')}
-            onKeyDown={handleKeyDown('clothesline')}
-            className="cursor-pointer outline-none"
-          >
-            <rect
-              data-hitbox="clothesline"
-              x="234"
-              y="326"
-              width="256"
-              height="120"
-              rx="12"
-              fill={clotheslineActive ? 'rgba(253, 224, 71, 0.14)' : 'transparent'}
-              stroke={clotheslineActive ? '#fde047' : 'transparent'}
-              strokeWidth={clotheslineActive ? 2.5 : 1.5}
-              strokeDasharray={clotheslineActive ? '5 3' : undefined}
+          {/* ==================== 區域 3：浴室（小黃鴨浴缸 + 吹風機） ==================== */}
+          <g data-room="bathroom" data-highlighted={bathroomActive ? 'true' : 'false'}>
+            {/* 浴室區域透視高亮框 */}
+            <polygon
+              points="902,34 1146,20 1142,462 900,404"
+              fill={bathroomActive ? 'url(#cottage-bath-glow)' : 'none'}
+              stroke={bathroomActive ? '#7dd3fc' : 'transparent'}
+              strokeWidth={bathroomActive ? 4 : 0}
+              strokeDasharray={bathroomActive ? '12 8' : undefined}
+              pointerEvents="none"
             />
-            {/* 晾衣桿與支架 */}
-            <line x1="248" y1="348" x2="476" y2="348" stroke="#d1fae5" strokeWidth="3.5" strokeLinecap="round" />
-            <line x1="254" y1="348" x2="254" y2="446" stroke="#a7f3d0" strokeOpacity="0.7" strokeWidth="2.5" />
-            <line x1="470" y1="348" x2="470" y2="446" stroke="#a7f3d0" strokeOpacity="0.7" strokeWidth="2.5" />
 
-            {/* 粉色上衣 */}
-            <path d="M276 356 L292 350 L308 356 L316 372 L306 376 L304 404 L280 404 L278 376 L268 372 Z" fill="#f9a8d4" stroke="#fdf2f8" strokeWidth="1.2" />
-            {/* 薰衣草色貓耳帽T */}
-            <path d="M342 356 L358 350 L374 356 L382 374 L372 378 L370 410 L346 410 L344 378 L334 374 Z" fill="#c4b5fd" stroke="#f5f3ff" strokeWidth="1.2" />
-            <polygon points="348,351 352,343 356,351" fill="#c4b5fd" />
-            <polygon points="360,351 364,343 368,351" fill="#c4b5fd" />
-            {/* 天藍色毛衣與小襪子 */}
-            <path d="M406 356 L422 350 L438 356 L444 374 L435 378 L433 406 L411 406 L409 378 L400 374 Z" fill="#93c5fd" stroke="#eff6ff" strokeWidth="1.2" />
-            <rect x="452" y="356" width="10" height="22" rx="4" fill="#fde68a" stroke="#fffbeb" strokeWidth="1" />
+            {/* 核心互動物件：浴室的小黃鴨浴缸 */}
+            <g
+              role="button"
+              tabIndex={0}
+              aria-label="浴室的浴缸"
+              aria-pressed={bathtubActive}
+              data-object="bathtub"
+              data-active={bathtubActive ? 'true' : 'false'}
+              onClick={() => handleSelect('bathtub')}
+              onKeyDown={handleKeyDown('bathtub')}
+              onMouseEnter={() => setHoveredId('bathtub')}
+              onMouseLeave={() => setHoveredId((h) => (h === 'bathtub' ? null : h))}
+              className="cursor-pointer outline-none"
+            >
+              <polygon
+                data-hitbox="bathtub"
+                points="1006,216 1102,212 1142,262 1134,394 1028,386 1004,302"
+                fill={
+                  bathtubActive
+                    ? 'rgba(125, 211, 252, 0.28)'
+                    : bathtubHover
+                      ? 'rgba(224, 242, 254, 0.18)'
+                      : 'rgba(255, 255, 255, 0.001)'
+                }
+                stroke={bathtubActive ? '#38bdf8' : bathtubHover ? '#bae6fd' : 'transparent'}
+                strokeWidth={bathtubActive ? 5 : bathtubHover ? 3 : 0}
+                strokeLinejoin="round"
+                filter={bathtubActive ? 'url(#cottage-soft-glow)' : undefined}
+              />
 
-            {/* 啟動微風閃光 */}
-            {clotheslineActive && (
-              <g pointerEvents="none">
-                <path d="M262 396 Q274 390 286 396" fill="none" stroke="#fef08a" strokeWidth="2" strokeLinecap="round" />
-                <path d="M388 386 Q400 380 412 386" fill="none" stroke="#fef08a" strokeWidth="2" strokeLinecap="round" />
-                <circle cx="326" cy="364" r="3" fill="#fde047" />
-                <circle cx="446" cy="396" r="2.5" fill="#fbcfe8" />
+              {/* 純圖標指示：迷你泡泡群徽章（無文字） */}
+              <g
+                transform="translate(1078, 286)"
+                filter="url(#cottage-icon-shadow)"
+                opacity={bathtubActive ? 1 : bathtubHover ? 0.96 : 0.84}
+              >
+                <circle
+                  cx="-8"
+                  cy="4"
+                  r="11"
+                  fill="#e0f2fe"
+                  fillOpacity="0.88"
+                  stroke="#0284c7"
+                  strokeWidth="2"
+                />
+                <circle cx="-11" cy="1" r="3" fill="#ffffff" />
+                <circle
+                  cx="10"
+                  cy="-4"
+                  r="8.5"
+                  fill="#f0f9ff"
+                  fillOpacity="0.92"
+                  stroke="#38bdf8"
+                  strokeWidth="1.8"
+                />
+                <circle cx="8" cy="-6.5" r="2.2" fill="#ffffff" />
+                <circle
+                  cx="4"
+                  cy="12"
+                  r="6"
+                  fill="#fef08a"
+                  fillOpacity="0.9"
+                  stroke="#f59e0b"
+                  strokeWidth="1.6"
+                />
               </g>
-            )}
-            {/* 物件標籤 */}
-            <rect
-              x="334"
-              y="424"
-              width="56"
-              height="16"
-              rx="8"
-              fill={clotheslineActive ? '#f59e0b' : '#14332b'}
-              fillOpacity="0.92"
-              stroke={clotheslineActive ? '#fef08a' : '#6ee7b7'}
-              strokeWidth="1"
-            />
-            <text x="362" y="435" textAnchor="middle" fill={clotheslineActive ? '#1e1b2e' : '#d1fae5'} fontSize="10" fontWeight="600">
-              曬衣架
-            </text>
+
+              {/* 點擊浴缸後的視覺高亮特效：升騰泡泡、水氣與光暈 */}
+              {bathtubActive && (
+                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
+                  <circle cx="1046" cy="202" r="13" fill="#e0f2fe" fillOpacity="0.85" stroke="#7dd3fc" strokeWidth="2" />
+                  <circle cx="1042" cy="198" r="3.5" fill="#ffffff" />
+                  <circle cx="1096" cy="186" r="10" fill="#f0f9ff" fillOpacity="0.9" stroke="#38bdf8" strokeWidth="1.8" />
+                  <circle cx="1076" cy="158" r="7.5" fill="#e0f2fe" fillOpacity="0.82" stroke="#bae6fd" strokeWidth="1.6" />
+                  <circle cx="1122" cy="222" r="8.5" fill="#fef08a" fillOpacity="0.8" stroke="#fde047" strokeWidth="1.6" />
+                  {/* 暖暖水氣曲線 */}
+                  <path
+                    d="M1032 238 Q1024 222 1034 208 Q1042 194 1032 178"
+                    fill="none"
+                    stroke="#ffffff"
+                    strokeOpacity="0.78"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M1114 236 Q1106 218 1116 202 Q1124 188 1114 172"
+                    fill="none"
+                    stroke="#bae6fd"
+                    strokeOpacity="0.82"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  />
+                </g>
+              )}
+            </g>
+
+            {/* 互動物件：吹風機（置於浴室洗手台旁，純插畫風圖標） */}
+            <g
+              role="button"
+              tabIndex={0}
+              aria-label="吹風機"
+              aria-pressed={hairdryerActive}
+              data-object="hairdryer"
+              data-active={hairdryerActive ? 'true' : 'false'}
+              onClick={() => handleSelect('hairdryer')}
+              onKeyDown={handleKeyDown('hairdryer')}
+              onMouseEnter={() => setHoveredId('hairdryer')}
+              onMouseLeave={() => setHoveredId((h) => (h === 'hairdryer' ? null : h))}
+              className="cursor-pointer outline-none"
+            >
+              <polygon
+                data-hitbox="hairdryer"
+                points="906,184 1008,196 1006,368 906,356"
+                fill={
+                  hairdryerActive
+                    ? 'rgba(249, 168, 212, 0.24)'
+                    : hairdryerHover
+                      ? 'rgba(255, 241, 242, 0.16)'
+                      : 'rgba(255, 255, 255, 0.001)'
+                }
+                stroke={hairdryerActive ? '#f472b6' : hairdryerHover ? '#fbcfe8' : 'transparent'}
+                strokeWidth={hairdryerActive ? 4 : hairdryerHover ? 2.5 : 0}
+                strokeLinejoin="round"
+              />
+              {/* 融合畫風的可愛粉色吹風機圖標 */}
+              <g transform="translate(956, 266)" filter="url(#cottage-icon-shadow)">
+                <path
+                  d="M-20 -11 L12 -11 C19 -11 23 -6 23 0 C23 6 19 11 12 11 L0 11 L3 27 C3.5 31 0.5 33 -3 33 L-9 33 C-12 33 -14 31 -14 27 L-15 11 L-20 11 Z"
+                  fill={hairdryerActive ? '#ec4899' : '#f472b6'}
+                  stroke="#6b3f2b"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
+                <rect x="-28" y="-9" width="8" height="18" rx="2.5" fill="#fff7ed" stroke="#6b3f2b" strokeWidth="1.8" />
+                <circle cx="12" cy="0" r="5" fill="#be185d" stroke="#fbcfe8" strokeWidth="1.4" />
+              </g>
+              {hairdryerActive && (
+                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
+                  <path d="M904 256 Q914 250 924 256" fill="none" stroke="#fef08a" strokeWidth="3.2" strokeLinecap="round" />
+                  <path d="M898 267 Q910 261 922 267" fill="none" stroke="#bae6fd" strokeWidth="3.2" strokeLinecap="round" />
+                  <path d="M904 278 Q914 272 924 278" fill="none" stroke="#fbcfe8" strokeWidth="3.2" strokeLinecap="round" />
+                </g>
+              )}
+            </g>
           </g>
-        </g>
-      </svg>
+
+          {/* ==================== 區域 4：曬衣間／陽台（洗衣機 + 曬衣架） ==================== */}
+          <g data-room="laundry" data-highlighted={laundryActive ? 'true' : 'false'}>
+            {/* 曬衣間區域透視高亮框 */}
+            <polygon
+              points="1222,28 1580,68 1566,574 1218,518"
+              fill={laundryActive ? 'url(#cottage-laundry-glow)' : 'none'}
+              stroke={laundryActive ? '#6ee7b7' : 'transparent'}
+              strokeWidth={laundryActive ? 4 : 0}
+              strokeDasharray={laundryActive ? '12 8' : undefined}
+              pointerEvents="none"
+            />
+
+            {/* 互動物件：洗衣機 */}
+            <g
+              role="button"
+              tabIndex={0}
+              aria-label="洗衣機"
+              aria-pressed={washerActive}
+              data-object="washer"
+              data-active={washerActive ? 'true' : 'false'}
+              onClick={() => handleSelect('washer')}
+              onKeyDown={handleKeyDown('washer')}
+              onMouseEnter={() => setHoveredId('washer')}
+              onMouseLeave={() => setHoveredId((h) => (h === 'washer' ? null : h))}
+              className="cursor-pointer outline-none"
+            >
+              <polygon
+                data-hitbox="washer"
+                points="1230,296 1424,290 1420,480 1322,534 1230,494"
+                fill={
+                  washerActive
+                    ? 'rgba(110, 231, 183, 0.24)'
+                    : washerHover
+                      ? 'rgba(209, 250, 229, 0.16)'
+                      : 'rgba(255, 255, 255, 0.001)'
+                }
+                stroke={washerActive ? '#34d399' : washerHover ? '#a7f3d0' : 'transparent'}
+                strokeWidth={washerActive ? 4.5 : washerHover ? 2.5 : 0}
+                strokeLinejoin="round"
+                filter={washerActive ? 'url(#cottage-soft-glow)' : undefined}
+              />
+              {/* 洗衣機運轉泡泡特效 */}
+              {washerActive && (
+                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
+                  <circle cx="1376" cy="414" r="36" fill="#38bdf8" fillOpacity="0.22" stroke="#7dd3fc" strokeWidth="3" strokeDasharray="10 6" />
+                  <circle cx="1364" cy="402" r="8" fill="#f0f9ff" opacity="0.92" />
+                  <circle cx="1386" cy="396" r="10" fill="#e0f2fe" opacity="0.92" />
+                  <circle cx="1388" cy="422" r="6" fill="#fef08a" opacity="0.9" />
+                </g>
+              )}
+            </g>
+
+            {/* 互動物件：曬衣架 */}
+            <g
+              role="button"
+              tabIndex={0}
+              aria-label="曬衣架"
+              aria-pressed={clotheslineActive}
+              data-object="clothesline"
+              data-active={clotheslineActive ? 'true' : 'false'}
+              onClick={() => handleSelect('clothesline')}
+              onKeyDown={handleKeyDown('clothesline')}
+              onMouseEnter={() => setHoveredId('clothesline')}
+              onMouseLeave={() => setHoveredId((h) => (h === 'clothesline' ? null : h))}
+              className="cursor-pointer outline-none"
+            >
+              <polygon
+                data-hitbox="clothesline"
+                points="1326,44 1554,78 1546,248 1348,208"
+                fill={
+                  clotheslineActive
+                    ? 'rgba(253, 224, 71, 0.24)'
+                    : clotheslineHover
+                      ? 'rgba(254, 249, 195, 0.16)'
+                      : 'rgba(255, 255, 255, 0.001)'
+                }
+                stroke={clotheslineActive ? '#fde047' : clotheslineHover ? '#fef08a' : 'transparent'}
+                strokeWidth={clotheslineActive ? 4.5 : clotheslineHover ? 2.5 : 0}
+                strokeLinejoin="round"
+                filter={clotheslineActive ? 'url(#cottage-soft-glow)' : undefined}
+              />
+              {/* 陽光微風與星點 */}
+              {clotheslineActive && (
+                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
+                  <path d="M1350 132 Q1382 118 1414 132" fill="none" stroke="#fef08a" strokeWidth="3.5" strokeLinecap="round" />
+                  <path d="M1446 168 Q1478 154 1510 168" fill="none" stroke="#ffffff" strokeWidth="3.5" strokeLinecap="round" />
+                  <path
+                    d="M1432 94 L1436 104 L1446 108 L1436 112 L1432 122 L1428 112 L1418 108 L1428 104 Z"
+                    fill="#fef08a"
+                  />
+                  <circle cx="1518" cy="118" r="5" fill="#fde047" />
+                </g>
+              )}
+            </g>
+          </g>
+        </svg>
+      </div>
     </div>
   );
 };
+
+export default CottageBackground;
