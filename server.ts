@@ -665,6 +665,16 @@ const vertexOn = () =>
   process.env.VERTEX !== 'false' &&
   Boolean(process.env.VERTEX_API_KEY && process.env.VERTEX_PROJECT) &&
   (trialState().active || process.env.VERTEX_AFTER_TRIAL === 'true' || String(process.env.TRIAL_UNTIL || '').trim() === 'none');
+// 12/5：主人明說「改妳自己／kind 用 program」時，不准開成網頁作品，說明一定附主人原話
+const SELF_EDIT_RE = /改(妳|你)自己|改自己的程式|改(妳|你)的程式|kind\s*(一定)?\s*(要)?\s*(用|填|是|=|:|：)?\s*program|\/mnt\/self|workshop_task/i;
+function wantsSelfEdit(userText: string) {
+  return SELF_EDIT_RE.test(String(userText || ''));
+}
+function selfEditRequest(userText: string, herBrief: string) {
+  const orig = String(userText || '').trim().slice(0, 1800);
+  const hers = String(herBrief || '').trim();
+  return `主人原話（照這段做，優先於下面任何補充；這是要改西雅自己的程式，在 /mnt/self 上改，不是做網頁作品）：\n${orig}${hers && !orig.includes(hers.slice(0, 40)) ? `\n\n西雅的補充（只是參考，跟主人原話衝突時以原話為準，不要加主人沒要的功能）：${hers.slice(0, 400)}` : ''}`;
+}
 // 12/5：開機檢查 .env 少了哪些設定（.env 不跟著電腦同步，換電腦時容易漏掉 → 悄悄走 AI Studio 花錢）
 function envMissing(): string[] {
   const miss: string[] = [];
@@ -4221,6 +4231,7 @@ async function keepPromise(via: 'desktop' | 'line', userText: string, reply: str
 
 function chatToolRunner(ctx: { via: 'desktop' | 'line'; userText: string; recent: string }): ToolRunner {
   const ut = cleanReply(ctx.userText);
+  const selfWanted = wantsSelfEdit(ut);
   return async (name, a) => {
     a = a || {};
     switch (name) {
@@ -4229,6 +4240,16 @@ function chatToolRunner(ctx: { via: 'desktop' | 'line'; userText: string; recent
         const brief = String(a.brief || '').trim();
         if (!title || !brief) return '少了作品名或說明，沒開工。';
         if (usage.overBudget()) return '今天的額度用完了，工坊明天再開。照實跟主人說。';
+        if (selfWanted) {
+          const req = selfEditRequest(ut, brief);
+          const full = `主人要你做：${req}
+做法：寫程式並實際執行，成果（程式、產生的檔案）留在目前資料夾；需要套件就照規則裝在目前資料夾。
+RESULT.md 的摘要要直接講：做出了什麼、怎麼用（要執行哪個檔案、在 Windows 上要先裝什麼）、實際跑出來的結果；沒做到的照實寫。`;
+          const rs = workshop.start({ title: title.slice(0, 30), brief: full, ideaBy: 'master', kind: 'lab', study: { question: req.slice(0, 500), via: ctx.via, mode: 'program' } }, onWorkDone);
+          if (!rs.ok) return `工坊現在不能開工：${rs.reason}。照實跟主人說。`;
+          console.log(`[聊天工具] 主人要她改自己，start_workshop_work 改開成 program：${title}`);
+          return `主人要的是改你自己，所以這次開成「改自己的程式」（program），說明附上了主人原話：「${rs.work.title}」，大概 3～15 分鐘；改到核心程式會進待審區等主人請 Claude 審查。現在還沒做好：跟主人說你去做了，不要先說結果。`;
+        }
         const r = workshop.start({ title, brief, ideaBy: 'master' }, onWorkDone);
         if (!r.ok) return `工坊現在不能開工：${r.reason}。照實跟主人說。`;
         console.log(`[工坊] 主人在${ctx.via === 'line' ? ' LINE ' : '聊天'}裡叫她開工：${title}`);
@@ -4251,8 +4272,13 @@ function chatToolRunner(ctx: { via: 'desktop' | 'line'; userText: string; recent
         let kind = String(a.kind || '').trim();
         if (prev) kind = prev.kind === 'lab' ? (prev.study?.mode === 'program' || !prev.study ? 'program' : 'study') : 'web';
         if (!['web', 'program', 'study'].includes(kind)) kind = 'program';
-        const request = String(a.brief || '').trim().slice(0, 700);
-        if (!request) return '少了要做什麼的說明，沒開工。';
+        if (selfWanted && kind === 'web') {
+          console.log('[聊天工具] 主人要她改自己，workshop_task 的 kind 從 web 改成 program');
+          kind = 'program';
+        }
+        let request = String(a.brief || '').trim().slice(0, 700);
+        if (!request && !selfWanted) return '少了要做什麼的說明，沒開工。';
+        if (selfWanted && kind === 'program') request = selfEditRequest(ut, request);
         if (usage.overBudget()) return '今天的額度用完了，工坊明天再開。照實跟主人說。';
         const url = String(a.url || '').trim() || prev?.study?.url || '';
         const gh = url.match(/^https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/?#].*)?$/i);
