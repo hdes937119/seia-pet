@@ -118,14 +118,18 @@ export function startGpuYield(opts: GpuYieldOptions): GpuYieldState | null {
     });
   }
 
-  /** 看正在跑的 api_v2.py 用哪份設定；沒在跑回傳 null */
+  /**
+   * 看正在跑的 api_v2.py 用哪份設定；沒在跑回傳 null
+   * 12/7：不再先問 /docs —— 它跟遊戲搶顯卡、卡在合成時回答不了，以前就會被當成「沒在跑」而一直不換 CPU（死結）。
+   * 改成直接看工作清單裡有沒有 api_v2.py。
+   */
   async function currentMode(): Promise<Mode | null> {
-    if (!(await isUp(opts.baseUrl))) return null;
     const out = await run('powershell', [
       '-NoProfile',
       '-Command',
       "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*api_v2.py*' } | ForEach-Object { $_.CommandLine }",
     ]);
+    if (!/api_v2\.py/i.test(out)) return null;
     return /tts_infer_cpu\.yaml/i.test(out) ? 'cpu' : 'gpu';
   }
 
