@@ -152,3 +152,20 @@
 @keyframes pet-tail-flick { 0%,70%,100% { transform: rotate(-2deg); } 78% { transform: rotate(12deg); } 86% { transform: rotate(-6deg); } }
 @keyframes pet-tail-droop { 0%,100% { transform: translateY(1.5%) rotate(10deg); } 50% { transform: translateY(1.5%) rotate(7deg); } }
 @media (prefers-reduced-motion: reduce) { .pet-tail { animation: none !important; } }
+
+/* ═══════════════ 12/6 遊戲中省電（後端偵測到名單上的遊戲時，html 加上 seia-low-power） ═══════════════ */
+/* 循環動畫全部停在原本的姿勢（立繪漂浮、序列幀、光環、閃爍標籤…），整個視窗就不用每秒重畫幾十次 */
+html.seia-low-power *,
+html.seia-low-power *::before,
+html.seia-low-power *::after {
+    animation: none !important;
+}
+/* 飄來飄去的小粒子（愛心、音符、星星…）靜止時會卡在半空，直接收起來 */
+html.seia-low-power [style*="pet-p-"] {
+    display: none !important;
+}
+/* 毛玻璃要即時模糊後面的畫面，很吃顯卡：改成不模糊 */
+html.seia-low-power [class*="backdrop-blur"] {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}

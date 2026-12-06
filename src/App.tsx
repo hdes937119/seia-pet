@@ -966,7 +966,12 @@ export default function App() {
 
   // 後端主動推播（SSE）
   useServerEvents({
-    hello: (data) => setExploreStatus({ state: data?.exploring ? 'exploring' : 'idle' }),
+    hello: (data) => {
+      setExploreStatus({ state: data?.exploring ? 'exploring' : 'idle' });
+      document.documentElement.classList.toggle('seia-low-power', Boolean(data?.gameLowPower));
+    },
+    // 12/6：遊戲中省電（暫停循環動畫、關掉毛玻璃；樣式在 index.css）
+    'game-mode': (data) => document.documentElement.classList.toggle('seia-low-power', Boolean(data?.on)),
     discovery: (data) => handleDiscovery(data as Discovery),
     'explore-status': (data) => setExploreStatus(data as ExploreStatus),
     // 主人在瀏覽器問 Gemini → 她在旁邊偷看，吐槽一句（正在跟她聊天時就不插嘴）

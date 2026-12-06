@@ -2178,6 +2178,20 @@ const gpuYield = startGpuYield({
   },
 });
 
+// 12/6：遊戲中省電 —— 名單上的遊戲開著時，通知畫面暫停循環動畫、關掉毛玻璃（遊戲關掉約 1 分鐘後恢復）
+let gameLowPower = false;
+let gameLastOnAt = 0;
+setInterval(() => {
+  if (process.env.GAME_LOW_POWER === 'false') return;
+  const playing = Boolean(gpuYield?.gameRunning());
+  if (playing) gameLastOnAt = Date.now();
+  const next = playing || (gameLowPower && Date.now() - gameLastOnAt < 60_000);
+  if (next === gameLowPower) return;
+  gameLowPower = next;
+  console.log(`[省電] ${next ? '主人在玩遊戲：畫面暫停循環動畫、關掉毛玻璃' : '遊戲關了：畫面恢復'}`);
+  if (eventClients.size) pushEvent('game-mode', { on: next });
+}, 15_000);
+
 app.post('/api/tts', async (req, res) => {
   try {
     const { text, speed } = req.body;
@@ -2332,7 +2346,7 @@ app.get('/api/events', (req: Request, res: Response) => {
     'X-Accel-Buffering': 'no',
   });
   res.flushHeaders();
-  res.write(`event: hello\ndata: ${JSON.stringify({ exploring: exploreRunning })}\n\n`);
+  res.write(`event: hello\ndata: ${JSON.stringify({ exploring: exploreRunning, gameLowPower })}\n\n`);
   eventClients.add(res);
   // 在 LINE 上聊到的喜好關鍵字 → 交給桌寵記住
   // 重新連線時：如果主人正在吃飯，桌寵也要維持捧碗的樣子
