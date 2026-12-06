@@ -109,6 +109,22 @@ ipcMain.handle('get-screen', async () => {
     return sources[0]?.id ?? null;
 });
 
+// 12/7：螢幕截取改成「需要時拍一張」：不再開著一直錄的擷取串流
+// （Windows 的串流會在螢幕每更新一次就複製整個畫面，打遊戲時跟著遊戲格數一直複製，很吃顯卡）
+ipcMain.handle('snap-screen', async (_event, maxW, maxH) => {
+    const w = Math.max(64, Math.min(1920, Math.round(Number(maxW) || 768)));
+    const h = Math.max(64, Math.min(1920, Math.round(Number(maxH) || 768)));
+    try {
+        const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: w, height: h } });
+        const img = sources[0]?.thumbnail;
+        if (!img || img.isEmpty()) return null;
+        return img.toJPEG(80);
+    } catch (e) {
+        console.warn('[螢幕] 拍照失敗：', e?.message || e);
+        return null;
+    }
+});
+
 // 視窗拖曳：前端按住角落把手時通知這裡，由主程式跟著游標移動視窗。
 // （比 CSS 的 -webkit-app-region 可靠，不會被其他「不可拖曳」區塊抵銷）
 let dragTimer = null;

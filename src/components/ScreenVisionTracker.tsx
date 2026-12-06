@@ -42,6 +42,10 @@ const PACE: Record<VisionPace, { cutAbs: number; spike: number; drift: number; f
   dense: { cutAbs: 7, spike: 2, drift: 36, fallbackMul: 1, label: '密集' },
 };
 const SAMPLE_MS = 1000;
+// 12/7：打遊戲時（後端省電模式，或她看出是遊戲畫面）改成 3 秒拍一張，讓顯卡留給遊戲
+const GAME_SAMPLE_MS = 3000;
+// 每次拍的照片長寬不超過這個（送去分析的圖本來就最大 768）
+const SNAP_MAX = 768;
 const CUT_REFRACTORY_MS = 3000;
 // 11/15 另外兩種重大時刻（畫面一直在動的遊戲，「這一秒比平常動很多」很難成立）：
 // 1. 畫面變暗又亮回來（讀圖、傳送、死亡）：亮度掉到 DARK_LUMA 以下，再回到 BRIGHT_LUMA 以上
@@ -86,7 +90,8 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
   interruptSignal = 0,
   preferredModel = 'auto',
 }) => {
-  const [stream, setStream] = useState<MediaStream | null>(null);
+  // 12/7：stream 只代表「螢幕共享開著」；畫面改成每次取樣時拍一張（snapNow），不再開擷取串流
+  const [stream, setStream] = useState<boolean>(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [lastActivity, setLastActivity] = useState<ScreenActivity | null>(null);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
@@ -170,7 +175,10 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
   }, [gameCooldownSec]);
   const [remainingCooldownSec, setRemainingCooldownSec] = useState<number>(0);
 
-  const videoRef = useRef<HTMLVideoElement>(null);
+  // 最新拍到的螢幕照片畫在這張 canvas 上（也是面板裡的預覽）
+  const previewRef = useRef<HTMLCanvasElement>(null);
+  const snapReadyRef = useRef(false);
+  const snapBusyRef = useRef(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const diffCanvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -202,7 +210,7 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
   const lastCutFullRef = useRef<{ at: number; data: string } | null>(null);
   const retryAtRef = useRef<number>(0);
   // 用 ref 存串流，讓 onended 這類事件回呼永遠拿到最新的串流（避免抓到舊的 null）
-  const streamRef = useRef<MediaStream | null>(null);
+  const streamRef = useRef<boolean>(false);
   const onToggleAutoTrackingRef = useRef(onToggleAutoTracking);
 
   useEffect(() => {
@@ -244,13 +252,47 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
     setIsAnalyzing(false);
   };
 
+  /** 最新拍到的照片（還沒拍到回傳 null） */
+  const frameSrc = (): { el: HTMLCanvasElement; w: number; h: number } | null => {
+    const c = previewRef.current;
+    if (!c || !snapReadyRef.current || !c.width || !c.height) return null;
+    return { el: c, w: c.width, h: c.height };
+  };
+
+  /** 跟主程式要一張現在的螢幕照片，畫到 previewRef 上；成功回傳 true */
+  const snapNow = useCallback(async (): Promise<boolean> => {
+    const api = (window as any).electronAPI;
+    const c = previewRef.current;
+    if (!api?.snapScreen || !c || snapBusyRef.current) return false;
+    snapBusyRef.current = true;
+    try {
+      const buf = await api.snapScreen(SNAP_MAX, SNAP_MAX);
+      if (!buf) return false;
+      const bmp = await createImageBitmap(new Blob([buf], { type: 'image/jpeg' }));
+      if (c.width !== bmp.width || c.height !== bmp.height) {
+        c.width = bmp.width;
+        c.height = bmp.height;
+      }
+      c.getContext('2d')?.drawImage(bmp, 0, 0);
+      bmp.close();
+      snapReadyRef.current = true;
+      return true;
+    } catch (e) {
+      console.warn('[螢幕] 拍照失敗：', e);
+      return false;
+    } finally {
+      snapBusyRef.current = false;
+    }
+  }, []);
+
   const captureFrame = useCallback((): string | null => {
-    if (!videoRef.current || !canvasRef.current) return null;
-    const video = videoRef.current;
+    const src = frameSrc();
+    if (!src || !canvasRef.current) return null;
+    const video = src.el;
     const canvas = canvasRef.current;
 
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
+    const vw = src.w;
+    const vh = src.h;
     if (!vw || !vh) return null;
 
     const maxDim = 768;
@@ -303,8 +345,9 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
 
   /** 跟上一秒比，算畫面變化分數（0～255）；畫面還沒準備好回傳 null */
   const scoreFrame = useCallback((): number | null => {
-    const video = videoRef.current;
-    if (!video || !video.videoWidth || !video.videoHeight) return null;
+    const src = frameSrc();
+    if (!src) return null;
+    const video = src.el;
     if (!scoreCanvasRef.current) scoreCanvasRef.current = document.createElement('canvas');
     const c = scoreCanvasRef.current;
     const w = 64;
@@ -353,10 +396,11 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
 
   /** 存一格（384 寬的小圖）；超過 9 格先丟最舊的「慢慢變」格子，重大時刻盡量留著 */
   const keepFrame = useCallback((cut: boolean) => {
-    const video = videoRef.current;
-    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const src = frameSrc();
+    if (!src) return;
+    const video = src.el;
     const w = 384;
-    const h = Math.round((video.videoHeight * w) / video.videoWidth);
+    const h = Math.round((src.h * w) / src.w);
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
@@ -420,9 +464,9 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
   }, []);
 
   const computeFrameDiff = useCallback((updateReference: boolean = false): number => {
-    if (!videoRef.current || !diffCanvasRef.current) return 0;
-    const video = videoRef.current;
-    if (!video.videoWidth || !video.videoHeight) return 0;
+    const src = frameSrc();
+    if (!src || !diffCanvasRef.current) return 0;
+    const video = src.el;
 
     const w = 32;
     const h = 18;
@@ -580,7 +624,7 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
       return;
     }
 
-    const monitorTimer = setInterval(() => {
+    const tick = () => {
       const now = Date.now();
       const p = PACE[paceRef.current];
 
@@ -612,7 +656,7 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
             const hist = gridHistRef.current;
             const avg = (from: number, to: number) => {
               const rows = hist.filter((x) => now - x.at >= from && now - x.at <= to);
-              if (rows.length < 3) return null;
+              if (rows.length < 2) return null;
               const out = new Float32Array(27);
               for (const r of rows) for (let k = 0; k < 27; k++) out[k] += r.grid[k] / rows.length;
               return out;
@@ -689,10 +733,36 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
         const frame = captureFrame();
         if (frame) analyzeScreenshot(frame);
       }
-    }, SAMPLE_MS);
+    };
 
-    return () => clearInterval(monitorTimer);
-  }, [stream, isAutoTracking, cooldownSec, gameCooldownSec, computeFrameDiff, captureFrame, analyzeScreenshot, scoreFrame, keepFrame, buildVisual]);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let wasSlow = false;
+    const slowSampling = () =>
+      document.documentElement.classList.contains('seia-low-power') || isGamingActivity(lastActivityRef.current);
+    const loop = async () => {
+      if (stopped) return;
+      const slow = slowSampling();
+      if (slow !== wasSlow) {
+        wasSlow = slow;
+        console.log(slow ? '[螢幕] 打遊戲中：改成 3 秒拍一張' : '[螢幕] 恢復每秒拍一張');
+      }
+      await snapNow();
+      if (stopped) return;
+      try {
+        tick();
+      } catch (e) {
+        console.warn('[螢幕] 取樣出錯：', e);
+      }
+      timer = setTimeout(loop, slow ? GAME_SAMPLE_MS : SAMPLE_MS);
+    };
+    timer = setTimeout(loop, 0);
+
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [stream, isAutoTracking, cooldownSec, gameCooldownSec, computeFrameDiff, captureFrame, analyzeScreenshot, scoreFrame, keepFrame, buildVisual, snapNow]);
 
   // Listen for global Ctrl+V image paste
   useEffect(() => {
@@ -733,44 +803,22 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
   const startScreenShare = async () => {
     setStatusNotice(null);
     const electronAPI = (window as any).electronAPI;
-    if (!electronAPI?.getScreenId) {
+    if (!electronAPI?.snapScreen) {
       setStatusNotice('螢幕共享只能在桌寵（Electron）視窗裡使用；瀏覽器裡可以用「貼上/傳圖」喵～');
       return;
     }
     try {
-      // 1. 透過橋樑向作業系統索取主螢幕 ID
-      const sourceId = await electronAPI.getScreenId();
-      if (!sourceId) throw new Error('找不到可擷取的螢幕');
-
-      // 2. 改用 getUserMedia，並指定 desktop 來源 (完全繞過內嵌視窗限制)
-      //    11/10：她每秒只取樣一次、送出去的圖最大 768px，先用低張數、低解析度擷取（以前會跟遊戲搶顯示卡）；不支援就退回原本的方式
-      const grab = (extra: Record<string, number>) =>
-        navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: sourceId, ...extra } } as any,
-        });
-      let mediaStream: MediaStream;
-      try {
-        mediaStream = await grab({ maxFrameRate: 2, maxWidth: 1280, maxHeight: 800 });
-      } catch (e) {
-        console.warn('限制畫質的螢幕擷取失敗，改用原本的方式：', e);
-        mediaStream = await grab({});
-      }
+      // 12/7：不再開擷取串流（Windows 會在螢幕每更新一次就複製整個畫面，打遊戲時很吃顯卡），
+      // 改成每次取樣時拍一張（snapNow）。先拍一張確認拍得到。
+      snapReadyRef.current = false;
+      const ok = await snapNow();
+      if (!ok) throw new Error('拍不到螢幕');
 
       hasDoneFirstTriggerRef.current = false;
       lastThumbPixelsRef.current = null;
       resetChangeTracking();
-      streamRef.current = mediaStream;
-      setStream(mediaStream);
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = mediaStream;
-        await videoRef.current.play().catch(() => { });
-      }
-
-      mediaStream.getVideoTracks()[0].onended = () => {
-        stopScreenShare();
-      };
+      streamRef.current = true;
+      setStream(true);
 
       // 首次分析交給下方的監控 interval（畫面就緒後立即觸發），不再另外 setTimeout，避免重複呼叫 API
       onToggleAutoTracking(true);
@@ -783,18 +831,9 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
   // 只讀 ref，所以從任何舊的閉包（例如 track.onended）呼叫都能正確清乾淨
   const stopScreenShare = () => {
     abortCurrentAnalysis();
-    const current = streamRef.current;
-    if (current) {
-      current.getTracks().forEach((track) => {
-        track.onended = null;
-        track.stop();
-      });
-    }
-    streamRef.current = null;
-    setStream(null);
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
+    streamRef.current = false;
+    setStream(false);
+    snapReadyRef.current = false;
     hasDoneFirstTriggerRef.current = false;
     lastThumbPixelsRef.current = null;
     resetChangeTracking();
@@ -806,8 +845,7 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
   useEffect(() => {
     return () => {
       if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
+        streamRef.current = false;
         onToggleAutoTrackingRef.current(false);
       }
     };
@@ -979,11 +1017,8 @@ export const ScreenVisionTracker: React.FC<ScreenVisionTrackerProps> = ({
             </label>
           </div>
         </div>
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
+        <canvas
+          ref={previewRef}
           className="w-full h-28 object-contain rounded-lg bg-black border border-slate-800"
         />
       </div>
