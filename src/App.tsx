@@ -49,7 +49,9 @@ import { IdleVideoBacklogModal } from './components/IdleVideoBacklogModal';
 import { ChatInterface } from './components/ChatInterface';
 import { WindowDragCorners } from './components/WindowDragCorners';
 import { CottageBackground, type CottageObjectId, type CottageObjectInfo } from './mine/CottageBackground';
+import { CottageSeiaOverlay } from './mine/CottageSeiaOverlay';
 import { CottageToggleButton } from './mine/CottageToggleButton';
+import { getCottageCharacterPlacement } from './mine/cottageMotion';
 
 const AUTO_HIDE_KEY = 'gemini_twin_cat_auto_hide';
 
@@ -262,6 +264,17 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('look');
   const [cottageOpen, setCottageOpen] = useState(false);
   const [activeCottageObjectId, setActiveCottageObjectId] = useState<CottageObjectId | null>(null);
+  const [cottageWalking, setCottageWalking] = useState(false);
+
+  useEffect(() => {
+    if (!cottageOpen) {
+      setCottageWalking(false);
+      return;
+    }
+    setCottageWalking(true);
+    const timer = window.setTimeout(() => setCottageWalking(false), 360);
+    return () => window.clearTimeout(timer);
+  }, [cottageOpen, activeCottageObjectId]);
 
   const toggleCottage = useCallback(() => {
     setCottageOpen((prev) => {
@@ -283,6 +296,17 @@ export default function App() {
         void seiaApi.say(next ? obj.seiaLine : `先離開${obj.roomLabel}囉`);
       }
       return next;
+    });
+  }, []);
+
+  const handleCottageReturnToCenter = useCallback(() => {
+    setActiveCottageObjectId((prev) => {
+      if (prev === null) return null;
+      const seiaApi = typeof window !== 'undefined' ? (window as any).seia : undefined;
+      if (typeof seiaApi?.say === 'function') {
+        void seiaApi.say('走回房間中央的木地板囉喵～');
+      }
+      return null;
     });
   }, []);
 
@@ -1224,6 +1248,10 @@ export default function App() {
       activeModal !== 'none',
   });
 
+  const cottagePlacement = getCottageCharacterPlacement(cottageOpen, activeCottageObjectId, isChatOpen);
+  const effectivePetState =
+    cottageOpen && cottagePlacement.petState ? cottagePlacement.petState : pet.state;
+
   return (
     <div
       ref={rootRef}
@@ -1256,73 +1284,86 @@ export default function App() {
             open={cottageOpen}
             activeObjectId={activeCottageObjectId}
             onObjectInteract={handleCottageObjectInteract}
+            onReturnToCenter={handleCottageReturnToCenter}
           />
 
           {/* 小屋背景開關切換按鈕（不加 data-passthrough，透明模式下也能點擊） */}
           <CottageToggleButton open={cottageOpen} onToggle={toggleCottage} />
 
-          {/* 桌寵本體：平常固定在舞台右下角，展開愛的小屋時平滑走入透視房間中央木地板站立 */}
+          {/* 桌寵本體：平常固定在舞台右下角，展開愛的小屋時平滑走入透視房間中央木地板並依點擊物件移動互動 */}
           <motion.div
             data-cottage-standing={cottageOpen ? 'true' : 'false'}
-            className={`absolute z-30 bottom-2 transition-[right] duration-500 ease-out ${
-              cottageOpen
-                ? isChatOpen
-                  ? 'right-[calc(50%-110px)]'
-                  : 'right-[calc(47%-110px)]'
-                : 'right-2'
-            } ${autoHide.hidden ? 'pointer-events-none' : ''}`}
-            style={{ width: 'var(--pet-w)', height: 'var(--pet-h)', transformOrigin: '50% 100%' }}
+            data-seia-pose={cottagePlacement.poseId}
+            data-cottage-interaction={cottageOpen && activeCottageObjectId ? activeCottageObjectId : 'none'}
+            className={`absolute z-30 cottage-character-stage ${autoHide.hidden ? 'pointer-events-none' : ''}`}
+            style={{
+              right: cottagePlacement.right,
+              bottom: cottagePlacement.bottom,
+              width: 'var(--pet-w)',
+              height: 'var(--pet-h)',
+              transformOrigin: '50% 100%',
+              transition: 'right 420ms cubic-bezier(0.22, 1, 0.36, 1), bottom 420ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
             aria-hidden={autoHide.hidden}
             initial={false}
             animate={
               autoHide.hidden
-                ? { y: ['0%', '-6%', '118%'], scale: 1 }
+                ? { y: ['0%', '-6%', '118%'], scale: 1, rotate: 0 }
                 : cottageOpen
-                  ? { y: '-10%', scale: isChatOpen ? 0.76 : 0.82 }
-                  : { y: '0%', scale: 1 }
+                  ? { y: '0%', scale: cottagePlacement.scale, rotate: cottagePlacement.rotate }
+                  : { y: '0%', scale: 1, rotate: 0 }
             }
             transition={
               autoHide.hidden
                 ? { duration: 0.75, times: [0, 0.25, 1], ease: ['easeOut', 'easeIn'] }
-                : { type: 'spring', stiffness: 260, damping: 17 }
+                : cottageOpen
+                  ? { duration: 0.34, ease: [0.22, 1, 0.36, 1] as const }
+                  : { type: 'spring', stiffness: 260, damping: 17 }
             }
           >
-            <PetStage
-              visualMode={appearance.visualMode}
-              customImgUrl={appearance.customImgUrl}
-              petState={pet.state}
-              isTalking={isTalking}
-              speechText={speechBubbleText}
-              showSpeech={!isChatOpen && !settingsOpen}
-              isWatchingScreen={Boolean(currentActivity) && isAutoTracking}
-              isListening={voiceInput.state === 'listening'}
-              onLeftClick={() => {
-                setRadialMenu((m) => ({ ...m, open: false }));
-                setSettingsOpen(false);
-                setIsChatOpen((v) => !v);
-              }}
-              onRightClick={({ x, y }) => setRadialMenu((m) => ({ open: !m.open, x, y }))}
-              onPatStart={() => {
-                pet.startPatting();
-                handlePetHead();
-                void relation.report('pat'); // 摸頭 → 心情變好、好感 +
-              }}
-              onPatEnd={pet.stopPatting}
-              discovery={discovery}
-              isExploring={exploreStatus.state === 'exploring'}
-              onOpenDiscovery={() => discovery && openDiscovery(discovery)}
-              away={busyInfo}
-              onCallBack={() => {
-                void fetch('/api/busy/end', { method: 'POST', headers: { 'X-Gemini-Pet': '1' } })
-                  .then((r) => r.json())
-                  .then(applyBusy)
-                  .catch(() => {});
-              }}
-              onDismissDiscovery={() => {
-                setDiscovery(null);
-                void relation.report('discovery_dismissed'); // 直接關掉 → 有點失落
-              }}
-            />
+            <div
+              className={`relative w-full h-full cottage-pose-body ${
+                cottageWalking ? 'cottage-anim-walk-step' : cottagePlacement.poseClass
+              }`}
+            >
+              <PetStage
+                visualMode={appearance.visualMode}
+                customImgUrl={appearance.customImgUrl}
+                petState={effectivePetState}
+                isTalking={isTalking}
+                speechText={speechBubbleText}
+                showSpeech={!isChatOpen && !settingsOpen}
+                isWatchingScreen={Boolean(currentActivity) && isAutoTracking}
+                isListening={voiceInput.state === 'listening'}
+                onLeftClick={() => {
+                  setRadialMenu((m) => ({ ...m, open: false }));
+                  setSettingsOpen(false);
+                  setIsChatOpen((v) => !v);
+                }}
+                onRightClick={({ x, y }) => setRadialMenu((m) => ({ open: !m.open, x, y }))}
+                onPatStart={() => {
+                  pet.startPatting();
+                  handlePetHead();
+                  void relation.report('pat'); // 摸頭 → 心情變好、好感 +
+                }}
+                onPatEnd={pet.stopPatting}
+                discovery={discovery}
+                isExploring={exploreStatus.state === 'exploring'}
+                onOpenDiscovery={() => discovery && openDiscovery(discovery)}
+                away={busyInfo}
+                onCallBack={() => {
+                  void fetch('/api/busy/end', { method: 'POST', headers: { 'X-Gemini-Pet': '1' } })
+                    .then((r) => r.json())
+                    .then(applyBusy)
+                    .catch(() => {});
+                }}
+                onDismissDiscovery={() => {
+                  setDiscovery(null);
+                  void relation.report('discovery_dismissed'); // 直接關掉 → 有點失落
+                }}
+              />
+              <CottageSeiaOverlay open={cottageOpen} activeObjectId={activeCottageObjectId} />
+            </div>
           </motion.div>
         </div>
 

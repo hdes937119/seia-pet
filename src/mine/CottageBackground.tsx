@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { COTTAGE_INTERACTION_MOTIONS, COTTAGE_STAND_ANCHOR } from './cottageMotion';
+import './cottageAnimations.css';
 
 export type CottageRoomId = 'bedroom' | 'bathroom' | 'study' | 'laundry';
 export type CottageObjectId =
@@ -24,6 +26,7 @@ export interface CottageBackgroundProps {
   open: boolean;
   activeObjectId?: CottageObjectId | null;
   onObjectInteract?: (obj: CottageObjectInfo) => void;
+  onReturnToCenter?: () => void;
 }
 
 export const COTTAGE_OBJECTS: Record<CottageObjectId, CottageObjectInfo> = {
@@ -104,16 +107,17 @@ const PERSPECTIVE_CAMERA: Record<CottageRoomId | 'default', string> = {
 };
 
 /**
- * 第 3 階段「透視房間插畫與立體感改造」：
- * - 以畫室繪製之暖色立繪風透視房間插畫為底，外層包覆有框木質視窗與 3D 透視景深層次
- * - 依 16:9 鎖定比例精準疊加透視多邊形點擊熱區（臥室的床、錢包、書桌、書桌遊戲手把、浴室小黃鴨浴缸、吹風機、洗衣機、曬衣架）
- * - 房間場景與所有互動介面僅以圖片、向量圖標與光影高亮呈現，不直接顯示任何可見文字
- * - 支援受控（App）與非受控模式，並在有／無 window.seia 環境下皆能穩定運作
+ * 第 4 階段「角色移動與互動動畫」透視房間背景與 2D 物件互動圖層：
+ * - 以畫室繪製之 16:9 暖色立繪風透視房間插畫為底，搭配有框木質視窗與 3D 透視景深
+ * - 8 大互動物件具備精準透視多邊形點擊熱區與專屬 2D 動態互動動畫（躺床、泡澡、玩遊戲、讀書、拿錢包、吹頭髮、洗衣服、曬衣）
+ * - 互動進行中顯示木地板腳步星點軌跡、中央木地板返回熱區與純圖標返回按鈕，點擊即可讓西雅平滑走回房間中央木地板
+ * - 全場景與互動控制維持純圖片／純圖標介面，不顯示任何可見文字
  */
 export const CottageBackground: React.FC<CottageBackgroundProps> = ({
   open,
   activeObjectId: controlledActiveId,
   onObjectInteract,
+  onReturnToCenter,
 }) => {
   const [internalActiveId, setInternalActiveId] = useState<CottageObjectId | null>(null);
   const [hoveredId, setHoveredId] = useState<CottageObjectId | null>(null);
@@ -123,6 +127,7 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
   const activeId = controlledActiveId !== undefined ? controlledActiveId : internalActiveId;
   const activeObj = activeId ? COTTAGE_OBJECTS[activeId] : null;
   const activeRoomId = activeObj?.roomId ?? null;
+  const activeMotion = activeId ? COTTAGE_INTERACTION_MOTIONS[activeId] : null;
 
   const handleSelect = (id: CottageObjectId) => {
     const info = COTTAGE_OBJECTS[id];
@@ -143,10 +148,37 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
     }
   };
 
+  const handleReturnToCenter = () => {
+    if (!activeId) return;
+    if (controlledActiveId === undefined) {
+      setInternalActiveId(null);
+    }
+    if (onReturnToCenter) {
+      onReturnToCenter();
+    } else if (onObjectInteract && activeObj) {
+      onObjectInteract(activeObj);
+    } else {
+      const seiaApi =
+        typeof window !== 'undefined'
+          ? (window as { seia?: { say?: (text: string) => Promise<unknown> } }).seia
+          : undefined;
+      if (typeof seiaApi?.say === 'function') {
+        void seiaApi.say('走回房間中央的木地板囉喵～');
+      }
+    }
+  };
+
   const handleKeyDown = (id: CottageObjectId) => (e: React.KeyboardEvent<SVGGElement>) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       handleSelect(id);
+    }
+  };
+
+  const handleReturnKeyDown = (e: React.KeyboardEvent<SVGGElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleReturnToCenter();
     }
   };
 
@@ -176,6 +208,16 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
   const cameraTransform = activeRoomId
     ? PERSPECTIVE_CAMERA[activeRoomId]
     : PERSPECTIVE_CAMERA.default;
+
+  // 計算從中央木地板前往目前互動物件的柔和腳步星點路徑
+  const trailDots = activeMotion
+    ? [0.22, 0.44, 0.66, 0.85].map((t, idx) => ({
+        cx: Math.round(COTTAGE_STAND_ANCHOR.x + (activeMotion.floorPoint.x - COTTAGE_STAND_ANCHOR.x) * t),
+        cy: Math.round(COTTAGE_STAND_ANCHOR.y + (activeMotion.floorPoint.y - COTTAGE_STAND_ANCHOR.y) * t),
+        r: 7 - idx * 0.9,
+        delay: `${(idx * 0.14).toFixed(2)}s`,
+      }))
+    : [];
 
   return (
     <div
@@ -230,7 +272,7 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
           className="absolute inset-2 rounded-xl border border-amber-100/30 pointer-events-none"
         />
 
-        {/* 上層：透視多邊形點擊熱區、純圖標物件與高亮效果層（零可見文字） */}
+        {/* 上層：透視多邊形點擊熱區、2D 真實互動動畫與純圖標返回熱區（零可見文字） */}
         <svg
           viewBox="0 0 1600 900"
           preserveAspectRatio="none"
@@ -255,15 +297,24 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
               <stop offset="100%" stopColor="#fde68a" stopOpacity="0.16" />
             </linearGradient>
             <radialGradient id="cottage-lamp-beam" cx="50%" cy="15%" r="85%">
-              <stop offset="0%" stopColor="#fef08a" stopOpacity="0.62" />
-              <stop offset="65%" stopColor="#fde68a" stopOpacity="0.22" />
+              <stop offset="0%" stopColor="#fef08a" stopOpacity="0.65" />
+              <stop offset="65%" stopColor="#fde68a" stopOpacity="0.24" />
               <stop offset="100%" stopColor="#fde68a" stopOpacity="0" />
             </radialGradient>
             <radialGradient id="cottage-game-aura" cx="50%" cy="50%" r="55%">
-              <stop offset="0%" stopColor="#c4b5fd" stopOpacity="0.72" />
-              <stop offset="65%" stopColor="#f472b6" stopOpacity="0.28" />
+              <stop offset="0%" stopColor="#c4b5fd" stopOpacity="0.74" />
+              <stop offset="65%" stopColor="#f472b6" stopOpacity="0.3" />
               <stop offset="100%" stopColor="#f472b6" stopOpacity="0" />
             </radialGradient>
+            <radialGradient id="cottage-floor-home-glow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#fef3c7" stopOpacity="0.6" />
+              <stop offset="70%" stopColor="#f59e0b" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id="cottage-sun-ray" x1="1" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#fef9c3" stopOpacity="0.52" />
+              <stop offset="100%" stopColor="#fde68a" stopOpacity="0" />
+            </linearGradient>
             <filter id="cottage-soft-glow" x="-25%" y="-25%" width="150%" height="150%">
               <feGaussianBlur stdDeviation="5" result="blur" />
               <feMerge>
@@ -275,6 +326,80 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
               <feDropShadow dx="0" dy="3" stdDeviation="3" floodColor="#4a2816" floodOpacity="0.4" />
             </filter>
           </defs>
+
+          {/* 互動移動時的暖木地板腳步星點軌跡與目標光環 */}
+          {activeMotion && (
+            <g pointerEvents="none" data-cottage-effect="walk-trail">
+              {trailDots.map((dot, idx) => (
+                <circle
+                  key={`trail-${idx}`}
+                  cx={dot.cx}
+                  cy={dot.cy}
+                  r={dot.r}
+                  fill="#fef3c7"
+                  fillOpacity="0.82"
+                  stroke="#f59e0b"
+                  strokeWidth="1.8"
+                  className="cottage-anim-glow-breathe"
+                  style={{ animationDelay: dot.delay }}
+                />
+              ))}
+              <ellipse
+                cx={activeMotion.floorPoint.x}
+                cy={activeMotion.floorPoint.y}
+                rx="46"
+                ry="15"
+                fill="none"
+                stroke="#fef08a"
+                strokeWidth="3"
+                strokeDasharray="10 7"
+                opacity="0.72"
+              >
+                <animate attributeName="rx" values="40;50;40" dur="1.8s" repeatCount="indefinite" />
+                <animate attributeName="opacity" values="0.45;0.88;0.45" dur="1.8s" repeatCount="indefinite" />
+              </ellipse>
+            </g>
+          )}
+
+          {/* 中央木地板返回熱區（互動中顯示溫柔貓掌歸位光環，點擊走回原位） */}
+          {activeId && (
+            <g
+              role="button"
+              tabIndex={0}
+              data-floor="center-floor"
+              data-return="true"
+              data-action="return"
+              aria-label="回到中央木地板"
+              onClick={handleReturnToCenter}
+              onKeyDown={handleReturnKeyDown}
+              className="cursor-pointer outline-none"
+            >
+              <ellipse
+                data-hitbox="center-floor"
+                cx={COTTAGE_STAND_ANCHOR.x}
+                cy={COTTAGE_STAND_ANCHOR.y - 8}
+                rx="82"
+                ry="34"
+                fill="url(#cottage-floor-home-glow)"
+                stroke="#fde68a"
+                strokeWidth="3"
+                strokeDasharray="10 6"
+              >
+                <animate attributeName="opacity" values="0.65;1;0.65" dur="1.9s" repeatCount="indefinite" />
+              </ellipse>
+              {/* 純圖標小貓掌歸位記號（無文字） */}
+              <g
+                transform={`translate(${COTTAGE_STAND_ANCHOR.x}, ${COTTAGE_STAND_ANCHOR.y - 10})`}
+                filter="url(#cottage-icon-shadow)"
+              >
+                <ellipse cx="0" cy="5" rx="11" ry="8" fill="#fff7ed" stroke="#8c5a3c" strokeWidth="2" />
+                <circle cx="-11" cy="-6" r="4.2" fill="#fff7ed" stroke="#8c5a3c" strokeWidth="1.8" />
+                <circle cx="-3.5" cy="-10" r="4.5" fill="#fff7ed" stroke="#8c5a3c" strokeWidth="1.8" />
+                <circle cx="5.5" cy="-9.5" r="4.5" fill="#fff7ed" stroke="#8c5a3c" strokeWidth="1.8" />
+                <circle cx="12.5" cy="-4.5" r="4" fill="#fff7ed" stroke="#8c5a3c" strokeWidth="1.8" />
+              </g>
+            </g>
+          )}
 
           {/* ==================== 區域 1：臥室（床 + 錢包） ==================== */}
           <g data-room="bedroom" data-highlighted={bedroomActive ? 'true' : 'false'}>
@@ -333,7 +458,6 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                   stroke={bedActive ? '#f472b6' : '#8c5a3c'}
                   strokeWidth={bedActive ? 3.5 : 2.5}
                 />
-                {/* 彎月圖標 */}
                 <path
                   d="M4 -12 A12 12 0 1 0 12 8 A9.5 9.5 0 1 1 4 -12 Z"
                   fill={bedActive ? '#f59e0b' : '#e08e45'}
@@ -341,32 +465,59 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                   strokeWidth="1.6"
                   strokeLinejoin="round"
                 />
-                {/* 小星星 */}
                 <path
                   d="M9 -10 L11 -6 L15 -4 L11 -2 L9 2 L7 -2 L3 -4 L7 -6 Z"
                   fill="#f472b6"
                 />
               </g>
 
-              {/* 點擊臥室的床後的視覺高亮特效：星塵與暖色光暈 */}
+              {/* 2D 真實互動動畫：躺床小憩（柔和被窩起伏、飄升彎月夢泡、床頭暖燈光暈與愛心） */}
               {bedActive && (
-                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
-                  <ellipse cx="320" cy="540" rx="190" ry="90" fill="#f9a8d4" fillOpacity="0.16" />
-                  <path
-                    d="M118 338 L124 352 L138 358 L124 364 L118 378 L112 364 L98 358 L112 352 Z"
-                    fill="#fef08a"
-                  />
-                  <path
-                    d="M446 492 L451 504 L463 509 L451 514 L446 526 L441 514 L429 509 L441 504 Z"
-                    fill="#fbcfe8"
-                  />
-                  <circle cx="282" cy="404" r="6" fill="#fef08a" opacity="0.92" />
-                  <circle cx="386" cy="574" r="5" fill="#fbcfe8" opacity="0.9" />
-                  <path
-                    d="M520 554 C510 544 506 534 514 530 C518 528 521 531 523 534 C525 531 528 528 532 530 C540 534 536 544 523 554 Z"
-                    fill="#f472b6"
-                    opacity="0.92"
-                  />
+                <g
+                  pointerEvents="none"
+                  data-interaction-anim="bed"
+                  data-cottage-animation="bed"
+                  filter="url(#cottage-soft-glow)"
+                >
+                  {/* 床頭暖燈呼吸光暈 */}
+                  <circle cx="402" cy="316" r="62" fill="#fef08a" fillOpacity="0.28" className="cottage-anim-glow-breathe" />
+                  {/* 被窩暖色呼吸光場 */}
+                  <ellipse cx="320" cy="540" rx="200" ry="96" fill="#f9a8d4" fillOpacity="0.2">
+                    <animate attributeName="ry" values="90;102;90" dur="2.8s" repeatCount="indefinite" />
+                  </ellipse>
+                  {/* 漂浮夢境大彎月與星星氣泡 */}
+                  <g className="cottage-anim-bubble-float">
+                    <circle cx="192" cy="376" r="24" fill="#fffbeb" fillOpacity="0.82" stroke="#f9a8d4" strokeWidth="2.5" />
+                    <path
+                      d="M196 364 A11 11 0 1 0 203 383 A8.5 8.5 0 1 1 196 364 Z"
+                      fill="#f59e0b"
+                    />
+                    <circle cx="242" cy="404" r="10" fill="#fff7ed" fillOpacity="0.78" stroke="#fbcfe8" strokeWidth="2" />
+                    <circle cx="272" cy="430" r="6" fill="#fef08a" />
+                  </g>
+                  {/* 閃爍夢境星塵 */}
+                  <g className="cottage-anim-star-pulse">
+                    <path
+                      d="M118 338 L124 352 L138 358 L124 364 L118 378 L112 364 L98 358 L112 352 Z"
+                      fill="#fef08a"
+                    />
+                    <path
+                      d="M446 492 L451 504 L463 509 L451 514 L446 526 L441 514 L429 509 L441 504 Z"
+                      fill="#fbcfe8"
+                    />
+                  </g>
+                  {/* 飄動小愛心 */}
+                  <g className="cottage-anim-heart-pop">
+                    <path
+                      d="M520 554 C510 544 506 534 514 530 C518 528 521 531 523 534 C525 531 528 528 532 530 C540 534 536 544 523 554 Z"
+                      fill="#f472b6"
+                      opacity="0.95"
+                    />
+                    <path
+                      d="M352 464 C344 456 342 448 348 445 C351 443.5 352.5 446 353 448 C353.5 446 355 443.5 358 445 C364 448 362 456 353 464 Z"
+                      fill="#fda4af"
+                    />
+                  </g>
                 </g>
               )}
             </g>
@@ -411,7 +562,6 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                   stroke="#6b3f2b"
                   strokeWidth="2.4"
                 />
-                {/* 粉色小卡片探頭 */}
                 <rect
                   x="-16"
                   y="-24"
@@ -422,7 +572,6 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                   stroke="#6b3f2b"
                   strokeWidth="1.8"
                 />
-                {/* 縫線與金扣 */}
                 <rect
                   x="-21"
                   y="-12"
@@ -447,14 +596,46 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                 />
                 <circle cx="15" cy="0" r="2.8" fill="#fef9c3" />
               </g>
+
+              {/* 2D 真實互動動畫：拿錢包數零用錢（金幣跳躍、卡片探出與閃亮星輝） */}
               {walletActive && (
-                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
-                  <path
-                    d="M422 328 L426 338 L436 342 L426 346 L422 356 L418 346 L408 342 L418 338 Z"
-                    fill="#fef08a"
-                  />
-                  <circle cx="384" cy="354" r="5" fill="#fde047" />
-                  <circle cx="462" cy="350" r="4.5" fill="#fbcfe8" />
+                <g
+                  pointerEvents="none"
+                  data-interaction-anim="wallet"
+                  data-cottage-animation="wallet"
+                  filter="url(#cottage-soft-glow)"
+                >
+                  {/* 向上躍起旋轉的金幣群 */}
+                  <g className="cottage-anim-coin-hop">
+                    <circle cx="394" cy="330" r="13" fill="#fde047" stroke="#92400e" strokeWidth="2.4" />
+                    <circle cx="394" cy="330" r="7" fill="none" stroke="#fef9c3" strokeWidth="1.8" />
+                    <circle cx="436" cy="316" r="15" fill="#facc15" stroke="#92400e" strokeWidth="2.4" />
+                    <path
+                      d="M436 308 L438.5 313.5 L444 316 L438.5 318.5 L436 324 L433.5 318.5 L428 316 L433.5 313.5 Z"
+                      fill="#fef9c3"
+                    />
+                    <circle cx="468" cy="338" r="10.5" fill="#fef08a" stroke="#b45309" strokeWidth="2" />
+                  </g>
+                  {/* 探出閃亮的粉色小卡 */}
+                  <rect x="404" y="340" width="28" height="15" rx="4" fill="#f472b6" stroke="#6b3f2b" strokeWidth="2">
+                    <animateTransform
+                      attributeName="transform"
+                      type="translate"
+                      values="0 0; 0 -10; 0 0"
+                      dur="1.2s"
+                      repeatCount="indefinite"
+                    />
+                  </rect>
+                  <g className="cottage-anim-star-pulse">
+                    <path
+                      d="M368 312 L372 322 L382 326 L372 330 L368 340 L364 330 L354 326 L364 322 Z"
+                      fill="#fef08a"
+                    />
+                    <path
+                      d="M478 300 L481 308 L489 311 L481 314 L478 322 L475 314 L467 311 L475 308 Z"
+                      fill="#fbcfe8"
+                    />
+                  </g>
                 </g>
               )}
             </g>
@@ -501,15 +682,30 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                 strokeLinejoin="round"
                 filter={deskActive ? 'url(#cottage-soft-glow)' : undefined}
               />
-              {/* 桌燈開啟的柔暖光束 */}
+              {/* 2D 真實互動動畫：點亮桌燈讀書（呼吸暖光束、翻頁亮光與馬克杯熱氣） */}
               {deskActive && (
-                <g pointerEvents="none">
-                  <polygon points="658,158 538,318 764,312" fill="url(#cottage-lamp-beam)" />
-                  <circle cx="654" cy="158" r="14" fill="#fef08a" opacity="0.82" filter="url(#cottage-soft-glow)" />
-                  <path
-                    d="M578 242 L582 250 L590 254 L582 258 L578 266 L574 258 L566 254 L574 250 Z"
-                    fill="#fef08a"
+                <g pointerEvents="none" data-interaction-anim="desk" data-cottage-animation="desk">
+                  <polygon
+                    points="658,158 524,332 778,324"
+                    fill="url(#cottage-lamp-beam)"
+                    className="cottage-anim-glow-breathe"
                   />
+                  <circle cx="654" cy="158" r="16" fill="#fef08a" opacity="0.88" filter="url(#cottage-soft-glow)">
+                    <animate attributeName="r" values="14;20;14" dur="1.8s" repeatCount="indefinite" />
+                  </circle>
+                  {/* 咖啡馬克杯嫋嫋熱氣 */}
+                  <g className="cottage-anim-steam-rise">
+                    <path d="M572 258 Q566 244 574 232" fill="none" stroke="#fff7ed" strokeWidth="3" strokeLinecap="round" />
+                    <path d="M584 254 Q578 240 586 226" fill="none" stroke="#fef08a" strokeWidth="2.6" strokeLinecap="round" />
+                  </g>
+                  {/* 筆記本閃耀星塵 */}
+                  <g className="cottage-anim-star-pulse">
+                    <path
+                      d="M642 266 L646 276 L656 280 L646 284 L642 294 L638 284 L628 280 L638 276 Z"
+                      fill="#fef08a"
+                    />
+                    <circle cx="688" cy="252" r="5" fill="#fed7aa" />
+                  </g>
                 </g>
               )}
             </g>
@@ -553,18 +749,24 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                 <circle
                   cx="637"
                   cy="245"
-                  r="58"
+                  r="64"
                   fill="url(#cottage-game-aura)"
+                  className="cottage-anim-glow-breathe"
                   pointerEvents="none"
                 />
               )}
 
               {/* 圓潤溫馨插畫風遊戲手把／掌機圖標（完全無文字） */}
               <g
-                transform={deskGameActive ? 'translate(637, 244) scale(1.1)' : deskGameHover ? 'translate(637, 245) scale(1.05)' : 'translate(637, 246)'}
+                transform={
+                  deskGameActive
+                    ? 'translate(637, 244) scale(1.1)'
+                    : deskGameHover
+                      ? 'translate(637, 245) scale(1.05)'
+                      : 'translate(637, 246)'
+                }
                 filter="url(#cottage-icon-shadow)"
               >
-                {/* 柔光圓底徽章，與房間暖木色調融合 */}
                 <circle
                   cx="0"
                   cy="0"
@@ -574,7 +776,6 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                   stroke={deskGameActive ? '#a855f7' : '#8c5a3c'}
                   strokeWidth={deskGameActive ? 3.5 : 2.6}
                 />
-                {/* 手把主體（粉紫奶油配色，呼應西雅立繪與暖色房間） */}
                 <path
                   d="M-24 -6 C-24 -15 -16 -19 -8 -19 L8 -19 C16 -19 24 -15 24 -6 L28 11 C30 19 24 25 18 23 C14 22 11 16 8 13 L-8 13 C-11 16 -14 22 -18 23 C-24 25 -30 19 -28 11 Z"
                   fill={deskGameActive ? '#c4b5fd' : '#e9d5ff'}
@@ -582,7 +783,6 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                   strokeWidth="2.4"
                   strokeLinejoin="round"
                 />
-                {/* 中央發光迷你螢幕 */}
                 <rect
                   x="-9"
                   y="-13"
@@ -593,37 +793,70 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                   stroke="#6b3f2b"
                   strokeWidth="1.7"
                 />
-                {/* 螢幕裡的小愛心像素光點 */}
                 <path
                   d="M0 -4 C-3 -6.5 -4.2 -8.8 -2.3 -10 C-1.2 -10.6 -0.3 -9.8 0 -9.1 C0.3 -9.8 1.2 -10.6 2.3 -10 C4.2 -8.8 3 -6.5 0 -4 Z"
                   fill="#fef08a"
                 />
-                {/* 左側十字方向鍵（純幾何矩形） */}
                 <rect x="-21" y="-5" width="9" height="3.6" rx="1.4" fill="#6b3f2b" />
                 <rect x="-18.3" y="-7.7" width="3.6" height="9" rx="1.4" fill="#6b3f2b" />
-                {/* 右側彩色寶石圓鍵（純圓形，無英文字母） */}
                 <circle cx="14.5" cy="-6.5" r="3" fill="#f472b6" stroke="#6b3f2b" strokeWidth="1.2" />
                 <circle cx="20.5" cy="-1.5" r="3" fill="#fbbf24" stroke="#6b3f2b" strokeWidth="1.2" />
                 <circle cx="14.5" cy="3.5" r="2.6" fill="#34d399" stroke="#6b3f2b" strokeWidth="1.2" />
               </g>
 
-              {/* 啟動遊戲選項時的彩星與愛心特效 */}
+              {/* 2D 真實互動動畫：玩遊戲（全息浮空螢幕波紋、跳動愛心、彩星連擊與能量圈） */}
               {deskGameActive && (
-                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
-                  <path
-                    d="M588 206 L592 215 L601 219 L592 223 L588 232 L584 223 L575 219 L584 215 Z"
-                    fill="#fef08a"
-                  />
-                  <path
-                    d="M686 200 L690 208 L698 211 L690 214 L686 222 L682 214 L674 211 L682 208 Z"
-                    fill="#f472b6"
-                  />
-                  <path
-                    d="M637 188 C629 180 626 172 632 169 C635 167.5 636.8 170 637 172 C637.2 170 639 167.5 642 169 C648 172 645 180 637 188 Z"
-                    fill="#f472b6"
-                  />
-                  <circle cx="692" cy="272" r="4.5" fill="#7dd3fc" />
-                  <circle cx="584" cy="274" r="4" fill="#c4b5fd" />
+                <g
+                  pointerEvents="none"
+                  data-interaction-anim="desk-game"
+                  data-cottage-animation="desk-game"
+                  filter="url(#cottage-soft-glow)"
+                >
+                  {/* 浮空脈動電玩能量光圈 */}
+                  <ellipse cx="637" cy="245" rx="68" ry="52" fill="none" stroke="#c084fc" strokeWidth="3.2" strokeDasharray="14 10">
+                    <animateTransform
+                      attributeName="transform"
+                      type="rotate"
+                      from="0 637 245"
+                      to="360 637 245"
+                      dur="6s"
+                      repeatCount="indefinite"
+                    />
+                  </ellipse>
+                  {/* 迷你浮空遊戲投影畫面（純幾何星星方塊，零文字） */}
+                  <g>
+                    <animateTransform
+                      attributeName="transform"
+                      type="translate"
+                      values="0 0; 0 -8; 0 0"
+                      dur="1.1s"
+                      repeatCount="indefinite"
+                    />
+                    <rect x="602" y="138" width="70" height="44" rx="10" fill="#1e1b4b" fillOpacity="0.72" stroke="#a855f7" strokeWidth="2.6" />
+                    <rect x="612" y="150" width="12" height="12" rx="2.5" fill="#f472b6" />
+                    <rect x="630" y="148" width="12" height="12" rx="2.5" fill="#38bdf8" />
+                    <rect x="648" y="154" width="12" height="12" rx="2.5" fill="#fde047" />
+                    <line x1="612" y1="172" x2="660" y2="172" stroke="#34d399" strokeWidth="3.5" strokeLinecap="round" />
+                  </g>
+                  {/* 彈出彩星與愛心 */}
+                  <g className="cottage-anim-star-pulse">
+                    <path
+                      d="M582 200 L586 209 L595 213 L586 217 L582 226 L578 217 L569 213 L578 209 Z"
+                      fill="#fef08a"
+                    />
+                    <path
+                      d="M694 196 L698 204 L706 207 L698 210 L694 218 L690 210 L682 207 L690 204 Z"
+                      fill="#f472b6"
+                    />
+                  </g>
+                  <g className="cottage-anim-heart-pop">
+                    <path
+                      d="M637 124 C628 115 625 107 631 103 C634 101 636.8 104 637 106 C637.2 104 640 101 643 103 C649 107 646 115 637 124 Z"
+                      fill="#f472b6"
+                    />
+                    <circle cx="696" cy="272" r="5.5" fill="#7dd3fc" />
+                    <circle cx="578" cy="274" r="5" fill="#c4b5fd" />
+                  </g>
                 </g>
               )}
             </g>
@@ -708,31 +941,59 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                 />
               </g>
 
-              {/* 點擊浴缸後的視覺高亮特效：升騰泡泡、水氣與光暈 */}
+              {/* 2D 真實互動動畫：泡泡浴（水面波紋擴散、成串飄升泡泡、搖曳小黃鴨與暖氣蒸騰） */}
               {bathtubActive && (
-                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
-                  <circle cx="1046" cy="202" r="13" fill="#e0f2fe" fillOpacity="0.85" stroke="#7dd3fc" strokeWidth="2" />
-                  <circle cx="1042" cy="198" r="3.5" fill="#ffffff" />
-                  <circle cx="1096" cy="186" r="10" fill="#f0f9ff" fillOpacity="0.9" stroke="#38bdf8" strokeWidth="1.8" />
-                  <circle cx="1076" cy="158" r="7.5" fill="#e0f2fe" fillOpacity="0.82" stroke="#bae6fd" strokeWidth="1.6" />
-                  <circle cx="1122" cy="222" r="8.5" fill="#fef08a" fillOpacity="0.8" stroke="#fde047" strokeWidth="1.6" />
-                  {/* 暖暖水氣曲線 */}
-                  <path
-                    d="M1032 238 Q1024 222 1034 208 Q1042 194 1032 178"
-                    fill="none"
-                    stroke="#ffffff"
-                    strokeOpacity="0.78"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M1114 236 Q1106 218 1116 202 Q1124 188 1114 172"
-                    fill="none"
-                    stroke="#bae6fd"
-                    strokeOpacity="0.82"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                  />
+                <g
+                  pointerEvents="none"
+                  data-interaction-anim="bathtub"
+                  data-cottage-animation="bathtub"
+                  filter="url(#cottage-soft-glow)"
+                >
+                  {/* 水面擴散波紋 */}
+                  <ellipse cx="1078" cy="296" rx="44" ry="14" fill="none" stroke="#ffffff" strokeWidth="3" opacity="0.85">
+                    <animate attributeName="rx" values="28;50;28" dur="2s" repeatCount="indefinite" />
+                    <animate attributeName="opacity" values="0.9;0.25;0.9" dur="2s" repeatCount="indefinite" />
+                  </ellipse>
+                  {/* 飄升七彩泡泡群 */}
+                  <g className="cottage-anim-bubble-float">
+                    <circle cx="1044" cy="198" r="14" fill="#e0f2fe" fillOpacity="0.88" stroke="#38bdf8" strokeWidth="2.2" />
+                    <circle cx="1040" cy="193" r="3.8" fill="#ffffff" />
+                    <circle cx="1098" cy="182" r="11" fill="#f0f9ff" fillOpacity="0.92" stroke="#38bdf8" strokeWidth="2" />
+                    <circle cx="1074" cy="150" r="8.5" fill="#e0f2fe" fillOpacity="0.85" stroke="#bae6fd" strokeWidth="1.8" />
+                    <circle cx="1124" cy="218" r="9.5" fill="#fef08a" fillOpacity="0.86" stroke="#fde047" strokeWidth="1.8" />
+                  </g>
+                  {/* 漂浮搖曳迷你小黃鴨 */}
+                  <g transform="translate(1056, 286)">
+                    <animateTransform
+                      attributeName="transform"
+                      type="translate"
+                      values="1056 286; 1062 280; 1056 286"
+                      dur="1.6s"
+                      repeatCount="indefinite"
+                    />
+                    <ellipse cx="0" cy="6" rx="12" ry="7" fill="#fde047" stroke="#854d0e" strokeWidth="1.8" />
+                    <circle cx="-5" cy="-2" r="7" fill="#facc15" stroke="#854d0e" strokeWidth="1.8" />
+                    <polygon points="-11,-2 -17,0 -11,3" fill="#fb923c" />
+                  </g>
+                  {/* 暖暖蒸騰水氣 */}
+                  <g className="cottage-anim-steam-rise">
+                    <path
+                      d="M1032 238 Q1022 220 1034 204 Q1044 188 1032 170"
+                      fill="none"
+                      stroke="#ffffff"
+                      strokeOpacity="0.86"
+                      strokeWidth="3.5"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d="M1114 236 Q1104 216 1116 200 Q1126 184 1114 166"
+                      fill="none"
+                      stroke="#bae6fd"
+                      strokeOpacity="0.88"
+                      strokeWidth="3.5"
+                      strokeLinecap="round"
+                    />
+                  </g>
                 </g>
               )}
             </g>
@@ -767,6 +1028,15 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
               />
               {/* 融合畫風的可愛粉色吹風機圖標 */}
               <g transform="translate(956, 266)" filter="url(#cottage-icon-shadow)">
+                {hairdryerActive && (
+                  <animateTransform
+                    attributeName="transform"
+                    type="translate"
+                    values="956 266; 959 264; 956 266"
+                    dur="0.28s"
+                    repeatCount="indefinite"
+                  />
+                )}
                 <path
                   d="M-20 -11 L12 -11 C19 -11 23 -6 23 0 C23 6 19 11 12 11 L0 11 L3 27 C3.5 31 0.5 33 -3 33 L-9 33 C-12 33 -14 31 -14 27 L-15 11 L-20 11 Z"
                   fill={hairdryerActive ? '#ec4899' : '#f472b6'}
@@ -777,11 +1047,28 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                 <rect x="-28" y="-9" width="8" height="18" rx="2.5" fill="#fff7ed" stroke="#6b3f2b" strokeWidth="1.8" />
                 <circle cx="12" cy="0" r="5" fill="#be185d" stroke="#fbcfe8" strokeWidth="1.4" />
               </g>
+
+              {/* 2D 真實互動動畫：吹頭髮（流動暖風波紋、鏡面閃耀光澤與蓬鬆星塵） */}
               {hairdryerActive && (
-                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
-                  <path d="M904 256 Q914 250 924 256" fill="none" stroke="#fef08a" strokeWidth="3.2" strokeLinecap="round" />
-                  <path d="M898 267 Q910 261 922 267" fill="none" stroke="#bae6fd" strokeWidth="3.2" strokeLinecap="round" />
-                  <path d="M904 278 Q914 272 924 278" fill="none" stroke="#fbcfe8" strokeWidth="3.2" strokeLinecap="round" />
+                <g
+                  pointerEvents="none"
+                  data-interaction-anim="hairdryer"
+                  data-cottage-animation="hairdryer"
+                  filter="url(#cottage-soft-glow)"
+                >
+                  {/* 橢圓浴室鏡面閃光掃過 */}
+                  <ellipse cx="932" cy="128" rx="34" ry="56" fill="#fff7ed" fillOpacity="0.22" className="cottage-anim-glow-breathe" />
+                  <line x1="910" y1="158" x2="956" y2="96" stroke="#ffffff" strokeWidth="5" strokeLinecap="round" opacity="0.78">
+                    <animate attributeName="opacity" values="0.2;0.95;0.2" dur="1.4s" repeatCount="indefinite" />
+                  </line>
+                  {/* 動態吹出之暖呼呼風流線 */}
+                  <g className="cottage-anim-wind-flow">
+                    <path d="M876 254 Q894 244 912 254 Q920 258 926 254" fill="none" stroke="#fef08a" strokeWidth="3.8" strokeLinecap="round" />
+                    <path d="M866 268 Q888 258 908 268 Q918 272 926 268" fill="none" stroke="#bae6fd" strokeWidth="3.8" strokeLinecap="round" />
+                    <path d="M878 282 Q896 272 914 282 Q920 286 926 282" fill="none" stroke="#fbcfe8" strokeWidth="3.8" strokeLinecap="round" />
+                    <circle cx="860" cy="258" r="5" fill="#fef08a" />
+                    <circle cx="854" cy="276" r="4.5" fill="#fbcfe8" />
+                  </g>
                 </g>
               )}
             </g>
@@ -828,13 +1115,49 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                 strokeLinejoin="round"
                 filter={washerActive ? 'url(#cottage-soft-glow)' : undefined}
               />
-              {/* 洗衣機運轉泡泡特效 */}
+
+              {/* 2D 真實互動動畫：洗衣服（旋轉滾筒內槽、翻滾衣物色塊、震動波紋與飄出香氛泡泡） */}
               {washerActive && (
-                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
-                  <circle cx="1376" cy="414" r="36" fill="#38bdf8" fillOpacity="0.22" stroke="#7dd3fc" strokeWidth="3" strokeDasharray="10 6" />
-                  <circle cx="1364" cy="402" r="8" fill="#f0f9ff" opacity="0.92" />
-                  <circle cx="1386" cy="396" r="10" fill="#e0f2fe" opacity="0.92" />
-                  <circle cx="1388" cy="422" r="6" fill="#fef08a" opacity="0.9" />
+                <g
+                  pointerEvents="none"
+                  data-interaction-anim="washer"
+                  data-cottage-animation="washer"
+                  filter="url(#cottage-soft-glow)"
+                >
+                  {/* 滾筒旋轉水流與翻滾衣物 */}
+                  <g>
+                    <animateTransform
+                      attributeName="transform"
+                      type="rotate"
+                      from="0 1376 414"
+                      to="360 1376 414"
+                      dur="1.2s"
+                      repeatCount="indefinite"
+                    />
+                    <circle
+                      cx="1376"
+                      cy="414"
+                      r="38"
+                      fill="#38bdf8"
+                      fillOpacity="0.28"
+                      stroke="#7dd3fc"
+                      strokeWidth="3.5"
+                      strokeDasharray="14 8"
+                    />
+                    <path d="M1354 402 Q1376 390 1396 408 Q1382 426 1358 418 Z" fill="#f9a8d4" fillOpacity="0.88" />
+                    <path d="M1364 426 Q1388 438 1398 418 Q1380 412 1364 426 Z" fill="#fde047" fillOpacity="0.88" />
+                    <circle cx="1364" cy="398" r="7.5" fill="#ffffff" opacity="0.92" />
+                    <circle cx="1390" cy="426" r="6" fill="#e0f2fe" opacity="0.92" />
+                  </g>
+                  {/* 運轉震動小音波線 */}
+                  <path d="M1222 362 Q1212 384 1222 406" fill="none" stroke="#6ee7b7" strokeWidth="3.5" strokeLinecap="round" className="cottage-anim-glow-breathe" />
+                  <path d="M1432 356 Q1442 378 1432 400" fill="none" stroke="#7dd3fc" strokeWidth="3.5" strokeLinecap="round" className="cottage-anim-glow-breathe" />
+                  {/* 飄出柔軟精香氛泡泡 */}
+                  <g className="cottage-anim-bubble-float">
+                    <circle cx="1312" cy="276" r="11" fill="#e0f2fe" fillOpacity="0.88" stroke="#38bdf8" strokeWidth="2" />
+                    <circle cx="1352" cy="256" r="13" fill="#d1fae5" fillOpacity="0.88" stroke="#34d399" strokeWidth="2" />
+                    <circle cx="1392" cy="272" r="8.5" fill="#fef08a" fillOpacity="0.86" stroke="#facc15" strokeWidth="1.8" />
+                  </g>
                 </g>
               )}
             </g>
@@ -868,21 +1191,93 @@ export const CottageBackground: React.FC<CottageBackgroundProps> = ({
                 strokeLinejoin="round"
                 filter={clotheslineActive ? 'url(#cottage-soft-glow)' : undefined}
               />
-              {/* 陽光微風與星點 */}
+
+              {/* 2D 真實互動動畫：曬衣服（陽光斜射光束、迎風擺盪衣物輪廓、微風絲帶與清新星芒） */}
               {clotheslineActive && (
-                <g pointerEvents="none" filter="url(#cottage-soft-glow)">
-                  <path d="M1350 132 Q1382 118 1414 132" fill="none" stroke="#fef08a" strokeWidth="3.5" strokeLinecap="round" />
-                  <path d="M1446 168 Q1478 154 1510 168" fill="none" stroke="#ffffff" strokeWidth="3.5" strokeLinecap="round" />
-                  <path
-                    d="M1432 94 L1436 104 L1446 108 L1436 112 L1432 122 L1428 112 L1418 108 L1428 104 Z"
-                    fill="#fef08a"
-                  />
-                  <circle cx="1518" cy="118" r="5" fill="#fde047" />
+                <g
+                  pointerEvents="none"
+                  data-interaction-anim="clothesline"
+                  data-cottage-animation="clothesline"
+                  filter="url(#cottage-soft-glow)"
+                >
+                  {/* 陽台暖陽斜射光束 */}
+                  <polygon points="1576,20 1446,42 1326,246 1510,278" fill="url(#cottage-sun-ray)" className="cottage-anim-glow-breathe" />
+                  {/* 隨微風輕輕鐘擺搖晃的衣物輪廓 */}
+                  <g className="cottage-anim-clothes-sway">
+                    <path
+                      d="M1374 88 L1404 94 L1412 152 L1366 146 Z"
+                      fill="#ffffff"
+                      fillOpacity="0.34"
+                      stroke="#fef08a"
+                      strokeWidth="2.6"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M1426 98 L1462 104 L1468 176 L1420 168 Z"
+                      fill="#fef08a"
+                      fillOpacity="0.32"
+                      stroke="#fde047"
+                      strokeWidth="2.6"
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                  {/* 流動微風波紋 */}
+                  <g className="cottage-anim-wind-flow">
+                    <path d="M1344 134 Q1380 116 1418 134" fill="none" stroke="#fef08a" strokeWidth="3.6" strokeLinecap="round" />
+                    <path d="M1442 172 Q1478 154 1518 172" fill="none" stroke="#ffffff" strokeWidth="3.6" strokeLinecap="round" />
+                  </g>
+                  {/* 清爽閃耀星點 */}
+                  <g className="cottage-anim-star-pulse">
+                    <path
+                      d="M1432 90 L1436 100 L1446 104 L1436 108 L1432 118 L1428 108 L1418 104 L1428 100 Z"
+                      fill="#fef08a"
+                    />
+                    <path
+                      d="M1516 112 L1520 120 L1528 123 L1520 126 L1516 134 L1512 126 L1504 123 L1512 120 Z"
+                      fill="#ffffff"
+                    />
+                  </g>
                 </g>
               )}
             </g>
           </g>
         </svg>
+
+        {/* 純圖標返回控制按鈕（互動中浮現於木框左下角，零可見文字） */}
+        {activeId && (
+          <button
+            type="button"
+            data-testid="cottage-return-button"
+            data-return="true"
+            data-action="return"
+            data-cottage-controls="return"
+            aria-label="結束互動並返回中央木地板"
+            title="回到中央木地板"
+            onClick={handleReturnToCenter}
+            className="no-drag absolute z-20 bottom-3.5 left-3.5 w-11 h-11 rounded-full flex items-center justify-center bg-[#fff7ed]/92 hover:bg-[#fef3c7] border-2 border-[#b7794d] shadow-[0_6px_18px_rgba(45,22,10,0.45)] transition-transform duration-200 hover:scale-105 active:scale-95 cursor-pointer cottage-anim-return-pulse"
+          >
+            <svg viewBox="0 0 36 36" className="w-6 h-6 pointer-events-none" aria-hidden="true">
+              {/* 彎曲返回箭頭圖標 */}
+              <path
+                d="M14 11 L7 18 L14 25"
+                fill="none"
+                stroke="#7c4a32"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M9 18 H22 C26.4 18 29 20.6 29 24.5 C29 27.5 27 29.5 23.5 30"
+                fill="none"
+                stroke="#7c4a32"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+              />
+              {/* 暖色星星點綴 */}
+              <circle cx="26" cy="10" r="3" fill="#f59e0b" />
+            </svg>
+          </button>
+        )}
       </div>
     </div>
   );
