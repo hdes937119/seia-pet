@@ -46,7 +46,7 @@ interface PresenceState {
   /** 特殊觀測夜：已經跟主人說過今晚要值夜的日期 */
   announcedNightDate: string;
   /** 特殊觀測夜：值夜的那一晚 */
-  nightShift: { date: string; name: string; back: boolean } | null;
+  nightShift: { date: string; name: string; back: boolean; early?: boolean } | null;
   /** 主人自己說過他在哪（「我出門了」「到家了」「在床上」…），有時效 */
   masterHint?: { where: MasterWhere; text: string; at: number } | null;
 }
@@ -318,7 +318,7 @@ export function createPresence(dataDir: string, deps: PresenceDeps) {
               ? '昨天很累'
               : '昨晚睡得不錯'
           : '';
-      const afterShift = st.nightShift && st.nightShift.back && st.nightShift.date === dateKey(now - 24 * HOUR);
+      const afterShift = st.nightShift && st.nightShift.back && !st.nightShift.early && st.nightShift.date === dateKey(now - 24 * HOUR);
       if (afterShift) st.wake.mode = st.wake.mode === 'early' ? 'together' : st.wake.mode;
       const shiftNote = afterShift ? `你昨晚在河木鎮觀測站值夜看${st.nightShift!.name}，清晨才回來，超睏；可以跟主人分享昨晚看到的流星（照「最近鎮上發生的事」講）。` : '';
       const situation =
@@ -417,6 +417,24 @@ export function createPresence(dataDir: string, deps: PresenceDeps) {
     return '';
   }
 
+  /**
+   * 12/14：值夜中，主人要她陪（陪我、一起去、回來陪我…）→ 提早結束值夜、傳送回來。
+   * 以前她在聊天裡順著主人演「在你身邊」，位置卻一直停在觀測站，回到電腦前打招呼又說自己在觀測站。
+   */
+  function endNightShiftEarly(now = Date.now()): string {
+    if (world.snapshot().location.where !== 'lodging') return '';
+    world.setLocation('terra');
+    if (st.nightShift) {
+      st.nightShift.back = true;
+      st.nightShift.early = true;
+    }
+    st.pendingHomecoming = false;
+    st.lastActiveAt = now;
+    save();
+    deps.log?.('[河木鎮] 主人要她陪，提早結束值夜、傳送回來了');
+    return '\n【你提早結束值夜】主人要你陪他，你把觀測站的工作交給鎮上的人（或跟老鐵說一聲），傳送回泰拉，現在就在主人身邊。用你的口吻說一聲你回來了（可以傲嬌、可以有點捨不得流星雨），之後就照你們在一起的情境走，不要再說自己在觀測站。';
+  }
+
   /** 給聊天提示詞：她現在在哪 */
   /** 主人的話裡提到自己在哪 → 記下來（聊天、LINE 都會呼叫） */
   function noteMasterText(text: string, now = Date.now()) {
@@ -509,10 +527,12 @@ export function createPresence(dataDir: string, deps: PresenceDeps) {
     return { ...st, where: world.snapshot().location };
   }
 
-  return { report, greetingContext, afterGreeting, manualReturn, describeLocation, describeMaster, noteMasterText, markNightAnnounced, isAsleep, wakeUp, snapshot };
+  return { report, greetingContext, afterGreeting, manualReturn, endNightShiftEarly, describeLocation, describeMaster, noteMasterText, markNightAnnounced, isAsleep, wakeUp, snapshot };
 }
 
 export type Presence = ReturnType<typeof createPresence>;
 
 /** 主人說「我回來了」 */
+/** 12/14：主人要她陪在身邊（值夜中才會用到） */
+export const TOGETHER_RE = /陪我|跟我(一起|去|出門|出去)|一起(去|出門|出去|看|散步|走|吃|買)|(回來|過來)(陪|找)我|帶(妳|你)(去|出門|出去)/;
 export const RETURN_RE = /^(我)?(回來|回来|到家|回到家)(了|啦|囉|嘍|喔|哦)?[!！~～。.喵啦]*$/;

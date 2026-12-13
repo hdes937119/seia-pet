@@ -28,7 +28,7 @@ import { tonightEvent, upcomingEvent } from './server/sky';
 import { createStamina } from './server/stamina';
 import { createWorld, isWorkTime } from './server/world';
 import { narrate, parseLooseJson } from './server/narrator';
-import { createPresence, RETURN_RE, type GreetingContext } from './server/presence';
+import { createPresence, RETURN_RE, TOGETHER_RE, type GreetingContext } from './server/presence';
 import { createSelfAware } from './server/selfAware';
 import { writebackFromChat } from './server/worldWriteback';
 import {
@@ -1245,6 +1245,23 @@ function describeRecentChat(opts?: { withIds?: boolean }): string {
   );
 }
 
+/** 12/14：打招呼用——桌面和 LINE 合在一起的最近對話（原話紀錄；以前只有桌面聊天，主人在外面用 LINE 聊的都看不到） */
+function recentChatAllLines(minutes = 30, n = 12) {
+  const since = Date.now() - minutes * 60_000;
+  return recall
+    .recent(80)
+    .filter((r) => r.at >= since && (r.role === 'user' || r.role === 'pet') && !/^（分享了：/.test(r.text))
+    .slice(-n);
+}
+function describeGreetingChat(lines: ReturnType<typeof recentChatAllLines>): string {
+  if (!lines.length) return describeRecentChat({ withIds: true });
+  return (
+    `【你和主人剛剛的聊天（最近幾句，桌面和 LINE 都算）】［記憶編號：chat_recent］：\n` +
+    lines.map((r) => `${r.ch === 'line' ? '（LINE）' : '（桌面）'}${r.role === 'user' ? '主人' : '你'}：${r.text.replace(/\s+/g, ' ').slice(0, 80)}`).join('\n') +
+    `\n（要記得主人剛剛說過的話，不要跟它矛盾，也不要重複問他已經回答過的事。）`
+  );
+}
+
 // 她最近主動說過的話（打招呼、整點報時、螢幕吐槽、主動搭話）：要等主人下次聊天才會進原話回憶，所以先記在這裡
 const recentSaid: Array<{ at: number; text: string }> = [];
 function noteSaid(text: string) {
@@ -1721,6 +1738,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       needs.satisfy('social', 12);
       if (isGamingActivity(currentActivity)) needs.satisfy('fun', 4);
       if (RETURN_RE.test(String(lastUserText).trim())) worldNote += await presence.manualReturn();
+      else if (TOGETHER_RE.test(String(lastUserText))) worldNote += presence.endNightShiftEarly();
       const loc = presence.describeLocation('desktop');
       if (loc) worldNote += `\n${loc}`;
     }
@@ -7112,6 +7130,8 @@ function buildProactiveRefs(opts: {
   discoveries?: any[];
   lastTopic?: string;
   currentActivityTitle?: string;
+  /** 12/14：打招呼時「剛剛的聊天」用桌面＋LINE 的原話 */
+  chatText?: string;
 }): Map<string, ProactiveRef> {
   const map = new Map<string, ProactiveRef>();
   for (const e of opts.due || []) {
@@ -7123,7 +7143,9 @@ function buildProactiveRefs(opts: {
       tokens: extractRefTokens(`${e.keyword} ${e.summary} ${e.outcome || ''} ${(opts.dueFresh || []).join(' ')}`),
     });
   }
-  if (recentChat && Date.now() - recentChat.at <= RECENT_CHAT_TTL_MS && recentChat.lines.length > 0) {
+  if (opts.chatText) {
+    map.set('chat_recent', { id: 'chat_recent', label: '剛剛的聊天', tokens: extractRefTokens(opts.chatText) });
+  } else if (recentChat && Date.now() - recentChat.at <= RECENT_CHAT_TTL_MS && recentChat.lines.length > 0) {
     map.set('chat_recent', {
       id: 'chat_recent',
       label: '剛剛的聊天',
@@ -7213,7 +7235,17 @@ app.post('/api/greeting', async (req: Request, res: Response) => {
           : `大約 ${Math.max(1, Math.round(away))} 分鐘`;
 
     const hourNow = typeof clientTime?.hour === 'number' ? clientTime.hour : new Date().getHours();
-    const situation =
+    // 12/14：主人離開電腦的這段時間一直在 LINE 跟她聊 → 不是「好久不見」，要接著 LINE 的話題
+    const chatAll = recentChatAllLines();
+    const lineAway =
+      reason === 'return' || reason === 'startup'
+        ? chatAll.filter((r) => r.ch === 'line' && r.at >= Date.now() - (away + 1) * 60_000)
+        : [];
+    const viaLine = lineAway.length >= 2 && Date.now() - lineAway[lineAway.length - 1].at < 15 * 60_000;
+    if (viaLine) console.log(`[打招呼] 主人離開電腦時一直在 LINE 聊（${lineAway.length} 句），接著 LINE 的話題`);
+    const situation = viaLine
+      ? `主人離開電腦${awayText}，但這段時間他一直用手機 LINE 跟你聊天（就是下面【剛剛的聊天】裡標（LINE）的那些），現在回到電腦前了。你們剛剛一直有聯絡，所以不要說「你回來啦」「你剛剛去哪了」「好久不見」這類好像很久沒聯絡的話，也不要提你在他不在時自己逛到什麼；直接接著剛剛 LINE 上的話題（例如他說快到家了，就接到家之後的事）。`
+      :
       reason === 'hourly'
         ? `現在剛好整點（${hourNow} 點）。你要像朋友一樣幫主人報時：先清楚說出現在幾點；要不要再多說一句由你決定（可以接剛剛聊的事、你自己正在做的事，或什麼都不加）。看【你最近幾小時自己說過的話】：已經提醒過的事（例如叫主人去睡、喝水）這次不要再說，用過的比喻也不要再用。`
         : reason === 'late_night'
@@ -7256,7 +7288,7 @@ app.post('/api/greeting', async (req: Request, res: Response) => {
       dream ? `你昨晚做了一個夢：「${dream}」。可以迷迷糊糊地、不完整地跟主人說一點（像剛醒來還記得的片段）。` : '',
       anniversaries.length ? `［記憶編號：anniv］${anniversaries.join('；')}。你記得，可以提一句（傲嬌也行）。` : '',
       dueLine,
-      Array.isArray(discoveries) && discoveries.length > 0
+      Array.isArray(discoveries) && discoveries.length > 0 && !viaLine
         ? `［記憶編號：discover］你在主人不在的時候自己上網逛到了：${discoveries
             .slice(0, 3)
             .map((d: any) => `「${d.title}」(${d.sourceLabel})`)
@@ -7274,7 +7306,8 @@ app.post('/api/greeting', async (req: Request, res: Response) => {
       due,
       dueFresh,
       anniversaries,
-      discoveries,
+      discoveries: viaLine ? [] : discoveries,
+      chatText: chatAll.length ? chatAll.map((r) => r.text).join(' ') : undefined,
       lastTopic: useLastTopic ? String(lastTopic).slice(0, 80) : undefined,
       currentActivityTitle: currentActivity?.title && !PLACEHOLDER_TITLE_RE.test(String(currentActivity.title)) ? String(currentActivity.title) : undefined,
     });
@@ -7286,7 +7319,7 @@ app.post('/api/greeting', async (req: Request, res: Response) => {
 ${relationship.describe()}
 ${describeTime(clientTime, { skipMealHint: mealRecentlyFull() })}
 ${describeMealState()}
-${describeRecentChat({ withIds: true })}
+${describeGreetingChat(chatAll)}
 ${describeMyRecentLines()}
 ${coreMemory.describeForChat({ withIds: true })}
 ${threads.askedBlock()}
@@ -7749,7 +7782,7 @@ async function replyOnLine(cfg: LineConfig, batch: LineBatch) {
   const lineExtra: Record<string, string> = {
     行事曆: calendar,
     位置: worldEnabled()
-      ? (RETURN_RE.test(userText.trim()) ? await presence.manualReturn() : '') + `\n${presence.describeLocation('line')}`
+      ? (RETURN_RE.test(userText.trim()) ? await presence.manualReturn() : TOGETHER_RE.test(userText) ? presence.endNightShiftEarly() : '') + `\n${presence.describeLocation('line')}`
       : '',
     搜尋結果: search ? searchPrompt(search) : '',
     這次的狀態:
