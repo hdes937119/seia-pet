@@ -1,13 +1,13 @@
 /* 第 4 階段：愛的小屋角色移動與 2D 物件互動動畫樣式 */
 
-.cottage-character-stage {
+.seia-character-stage {
   transition:
     right 420ms cubic-bezier(0.22, 1, 0.36, 1),
     bottom 420ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: right, bottom, transform;
 }
 
-.cottage-pose-body {
+.seia-pose-body {
   transform-origin: 50% 92%;
   will-change: transform;
 }

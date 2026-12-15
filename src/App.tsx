@@ -1295,7 +1295,7 @@ export default function App() {
             data-cottage-standing={cottageOpen ? 'true' : 'false'}
             data-seia-pose={cottagePlacement.poseId}
             data-cottage-interaction={cottageOpen && activeCottageObjectId ? activeCottageObjectId : 'none'}
-            className={`absolute z-30 cottage-character-stage ${autoHide.hidden ? 'pointer-events-none' : ''}`}
+            className={`absolute z-30 seia-character-stage ${autoHide.hidden ? 'pointer-events-none' : ''}`}
             style={{
               right: cottagePlacement.right,
               bottom: cottagePlacement.bottom,
@@ -1322,8 +1322,8 @@ export default function App() {
             }
           >
             <div
-              className={`relative w-full h-full cottage-pose-body ${
-                cottageWalking ? 'cottage-anim-walk-step' : cottagePlacement.poseClass
+              className={`relative w-full h-full seia-pose-body ${
+                cottageOpen ? (cottageWalking ? 'cottage-anim-walk-step' : cottagePlacement.poseClass) : ''
               }`}
             >
               <PetStage

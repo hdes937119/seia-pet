@@ -228,17 +228,19 @@ export const CottageSeiaOverlay: React.FC<CottageSeiaOverlayProps> = ({ open, ac
           <g data-interaction-scene="wallet">
             {/* 手邊皮革錢包道具 */}
             <g transform="translate(168, 190)">
-              <animateTransform
-                attributeName="transform"
-                type="rotate"
-                values="-6 168 190; 8 168 190; -6 168 190"
-                dur="1.5s"
-                repeatCount="indefinite"
-              />
-              <rect x="-24" y="-15" width="48" height="30" rx="7" fill="#d97706" stroke="#6b3f2b" strokeWidth="2.4" />
-              <rect x="-14" y="-22" width="22" height="10" rx="3" fill="#f9a8d4" stroke="#6b3f2b" strokeWidth="1.8" />
-              <rect x="6" y="-5" width="18" height="10" rx="4" fill="#facc15" stroke="#6b3f2b" strokeWidth="1.8" />
-              <circle cx="14" cy="0" r="2.5" fill="#fef9c3" />
+              <g>
+                <animateTransform
+                  attributeName="transform"
+                  type="rotate"
+                  values="-6 0 0; 8 0 0; -6 0 0"
+                  dur="1.5s"
+                  repeatCount="indefinite"
+                />
+                <rect x="-24" y="-15" width="48" height="30" rx="7" fill="#d97706" stroke="#6b3f2b" strokeWidth="2.4" />
+                <rect x="-14" y="-22" width="22" height="10" rx="3" fill="#f9a8d4" stroke="#6b3f2b" strokeWidth="1.8" />
+                <rect x="6" y="-5" width="18" height="10" rx="4" fill="#facc15" stroke="#6b3f2b" strokeWidth="1.8" />
+                <circle cx="14" cy="0" r="2.5" fill="#fef9c3" />
+              </g>
             </g>
             {/* 跳躍閃亮金幣與星光 */}
             <g className="cottage-anim-coin-hop">
@@ -258,22 +260,24 @@ export const CottageSeiaOverlay: React.FC<CottageSeiaOverlayProps> = ({ open, ac
           <g data-interaction-scene="hairdryer">
             {/* 懸浮運作中的粉色吹風機 */}
             <g transform="translate(182, 134)">
-              <animateTransform
-                attributeName="transform"
-                type="rotate"
-                values="-5 182 134; 4 182 134; -5 182 134"
-                dur="0.45s"
-                repeatCount="indefinite"
-              />
-              <path
-                d="M-18 -10 L10 -10 C16 -10 20 -5 20 0 C20 5 16 10 10 10 L0 10 L2 24 C2.5 28 0 30 -3 30 L-8 30 C-11 30 -12.5 28 -12.5 24 L-13 10 L-18 10 Z"
-                fill="#ec4899"
-                stroke="#6b3f2b"
-                strokeWidth="2.2"
-                strokeLinejoin="round"
-              />
-              <rect x="-25" y="-8" width="7" height="16" rx="2.5" fill="#fff7ed" stroke="#6b3f2b" strokeWidth="1.8" />
-              <circle cx="10" cy="0" r="4.5" fill="#be185d" stroke="#fbcfe8" strokeWidth="1.4" />
+              <g>
+                <animateTransform
+                  attributeName="transform"
+                  type="rotate"
+                  values="-5 0 0; 4 0 0; -5 0 0"
+                  dur="0.45s"
+                  repeatCount="indefinite"
+                />
+                <path
+                  d="M-18 -10 L10 -10 C16 -10 20 -5 20 0 C20 5 16 10 10 10 L0 10 L2 24 C2.5 28 0 30 -3 30 L-8 30 C-11 30 -12.5 28 -12.5 24 L-13 10 L-18 10 Z"
+                  fill="#ec4899"
+                  stroke="#6b3f2b"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
+                <rect x="-25" y="-8" width="7" height="16" rx="2.5" fill="#fff7ed" stroke="#6b3f2b" strokeWidth="1.8" />
+                <circle cx="10" cy="0" r="4.5" fill="#be185d" stroke="#fbcfe8" strokeWidth="1.4" />
+              </g>
             </g>
             {/* 暖風波紋吹拂頭髮 */}
             <g className="cottage-anim-wind-flow">
