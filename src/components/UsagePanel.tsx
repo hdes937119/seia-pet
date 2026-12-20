@@ -49,6 +49,7 @@ const TASK_LABEL: Record<string, string> = {
   narrator: '河木鎮說書人',
   'gemini-import': '整理 Gemini 舊紀錄',
   'self-study': '查自己的程式',
+  'chat-search': '聊天時上網查',
   busy: '出門／回來',
   'busy-plan': '排今晚的作息',
   goals: '今天的目標',
