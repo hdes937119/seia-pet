@@ -119,7 +119,7 @@ interface LineState {
   };
 }
 
-const HISTORY_MAX = 60;
+const HISTORY_MAX = 150; // 12/20：60→150（聊天視窗加大到 60 則）
 const PENDING_MAX = 5;
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 

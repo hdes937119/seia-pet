@@ -66,6 +66,7 @@ import { pickContext, type PickResult } from './server/contextPicker';
 import { repeatedPhrases, repeatPrompt, repeatHits, cleanReply, ticWords, ticPrompt } from './server/repeatGuard';
 import { createBrowser } from './server/browser';
 import { CHAT_TOOL_DECLS, runToolLoopStream, runToolLoop, type ToolRunner } from './server/chatTools';
+import { createChatSummary } from './server/chatSummary';
 import { createToolbox } from './server/toolbox';
 import { isWorkshopMissing } from './server/winText';
 import { createHostActions, type ActionPlan } from './server/hostActions';
@@ -191,7 +192,7 @@ const AUTONOMY_MODEL = process.env.AUTONOMY_MODEL || BG_MODEL;
 /** 打招呼、整點報時用的模型（11/5 主人選 Pro；11/19 改 Hydrogen；11/21 改 BG_MODEL 省錢） */
 const GREETING_MODEL = process.env.GREETING_MODEL || BG_MODEL;
 /** 用 MAIN_MODEL 的任務（usage 的任務名稱）；其他任務一律 BG_MODEL */
-const MAIN_TASK_RE = /^(chat|line|workshop|threads|explore|self-study|chat-search|commission(:.*)?)$/;
+const MAIN_TASK_RE = /^(chat|line|workshop|threads|explore|self-study|chat-search|chat-summary|commission(:.*)?)$/;
 // 她自己看過不滿意時，最多重做幾次（重做不算成品數）
 const AUTONOMY_MAX_RETRY = Math.max(0, Number(process.env.AUTONOMY_MAX_RETRY ?? 1) || 0);
 // 主人給西雅的資料夾（她請求、主人同意；工坊工作時才唯讀掛進去），見 server/folders.ts
@@ -1438,7 +1439,23 @@ ${Object.values(blocks).filter(Boolean).join('\n')}`;
 // 截圖超過這個時間就視為過期，不附給 Gemini
 const SCREENSHOT_MAX_AGE_MS = 3 * 60 * 1000;
 // 聊天時帶給模型的最近對話則數（合併連傳訊息之後計算）
-const CHAT_CONTEXT_TURNS = 20;
+// 12/20：20→60（跳的時候留 40）。以前超過 20 則一次跳到剩 11 則（約 5 個來回），聊到一半就忘了情境。
+const CHAT_CONTEXT_TURNS = 60;
+const CHAT_CONTEXT_KEEP = 40;
+// 12/20：被擠出視窗的對話整理成「剛剛聊到哪裡」的摘要（server/chatSummary.ts）
+const chatSummary = createChatSummary({
+  dataDir: DATA_DIR,
+  log: (m) => console.log(m),
+  summarize: async (prompt) => {
+    if (usage.capState().capped) return '';
+    const ai = getAiClient();
+    if (!ai) return '';
+    const t0 = Date.now();
+    const r: any = await ai.models.generateContent({ model: LITE_MODEL, contents: prompt, config: { temperature: 0.2 } as any });
+    usage.record(LITE_MODEL, r.usageMetadata, Date.now() - t0, 'chat-summary');
+    return String(r.text || '').trim();
+  },
+});
 // 對話裡兩則訊息隔超過這麼久，就在後面那則加上隱藏的時間標記（讓她知道前面是「當時」的對話）
 const CHAT_GAP_MARK_MS = 60 * 60 * 1000;
 
@@ -1517,17 +1534,37 @@ function normalizeChatContents(
     }
   }
 
-  // 上下文長度：最多 CHAT_CONTEXT_TURNS 則（她連傳的好幾則、貼圖已經在上面合併成一則，所以約等於 10 個來回）。
-  // 不是每次丟最舊的一則，而是記住起點、超過了才一次跳到剩 11 則：開頭好幾輪都一樣，Gemini 的快取才接得上。
-    const start = windowStart(windowKey, ats, CHAT_CONTEXT_TURNS);
+  // 上下文長度：最多 CHAT_CONTEXT_TURNS 則（她連傳的好幾則、貼圖已經在上面合併成一則，所以約等於 30 個來回）。
+  // 不是每次丟最舊的一則，而是記住起點、超過了才一次跳到剩 CHAT_CONTEXT_KEEP 則：開頭好幾輪都一樣，Gemini 的快取才接得上。
+  const start = windowStart(windowKey, ats, CHAT_CONTEXT_TURNS, CHAT_CONTEXT_KEEP);
   if (start > 0) {
+    // 12/20：被擠出去的那幾則交給摘要（背景整理，下一次回話就帶得到）
+    const dropped = normalized
+      .slice(0, start)
+      .map((t, i) => ({ role: t.role, text: t.parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join(' '), at: ats[i] || 0 }))
+      .filter((t) => t.at > 0);
+    chatSummary.noteDropped(windowKey, dropped);
     normalized.splice(0, start);
+    ats.splice(0, start);
     if (normalized[0].role === 'model') {
       normalized.unshift({ role: 'user', parts: [{ text: '（接續之前的聊天）' }] });
+      ats.unshift(0);
     }
   }
   // 舊對話壓縮：最近 4 則原文，更早的每則最多 300 字
   compressOldTurns(normalized);
+  // 12/20：放在最前面：更早之前聊到哪裡（摘要）。壓縮之後才放，才不會被截掉
+  if (start > 0 && normalized.length) {
+    const summary = chatSummary.describe(windowKey, ats.find((a) => a > 0) || 0);
+    if (summary) {
+      const lead = `（接續之前的聊天。更早之前你們聊過的重點，照這個記得現在的情境：\n${summary}）`;
+      const first = normalized[0];
+      const tp = first.role === 'user' ? first.parts.find((p: any) => typeof p?.text === 'string') : null;
+      if (tp && tp.text === '（接續之前的聊天）') tp.text = lead;
+      else if (tp) tp.text = `${lead}\n${tp.text}`;
+      else normalized.unshift({ role: 'user', parts: [{ text: lead }] });
+    }
+  }
 
   if (normalized.length === 0) {
     normalized.push({ role: 'user', parts: [{ text: '你好！' }] });
@@ -7849,12 +7886,12 @@ async function replyOnLine(cfg: LineConfig, batch: LineBatch) {
   };
   const lineDynamic = [linePicked, ...Object.values(lineExtra)].filter((x) => x && x.trim()).join('\n');
 
-  // LINE 對話 + 主人最近在電腦上聊的（6 小時內），依時間排好，取最近 20 則當上下文
+  // LINE 對話 + 主人最近在電腦上聊的（6 小時內），依時間排好當上下文（12/20：視窗 60 則，見 CHAT_CONTEXT_TURNS）
   const desktopRecent = (ctx.recentDesktop || []).filter((d) => Date.now() - d.at < 6 * 60 * 60 * 1000);
   const merged = [...history.map((h) => ({ role: h.role, content: h.content, at: h.at })), ...desktopRecent]
     .sort((a, b) => a.at - b.at)
-    .slice(-60);
-  // 視窗由 normalizeChatContents 決定（最多 20 則、一次跳 10 則，讓快取接得上）
+    .slice(-150);
+  // 視窗由 normalizeChatContents 決定（最多 60 則、超過一次跳到剩 40 則，讓快取接得上；擠出去的整理成摘要）
   const contents = normalizeChatContents(
     merged.map((m) => ({ role: m.role, content: m.content, at: m.at })),
     undefined,

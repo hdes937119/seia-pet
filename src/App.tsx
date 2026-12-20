@@ -669,9 +669,9 @@ export default function App() {
 
       const data = await streamChat(
         {
-          // 後端會把連傳訊息合併後取最近 20 則；這裡多送一些原始訊息當餘裕，但不要整串歷史都送
+          // 後端會把連傳訊息合併後取最近 60 則（12/20）；這裡多送一些原始訊息當餘裕，但不要整串歷史都送
           messages: contextMessages
-            .slice(-80)
+            .slice(-150)
             .map((m) => ({ role: m.role, content: m.content, source: m.source, at: messageTime(m) ?? undefined })),
           personality,
           permanentMemories,

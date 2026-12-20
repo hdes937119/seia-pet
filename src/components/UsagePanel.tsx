@@ -50,6 +50,7 @@ const TASK_LABEL: Record<string, string> = {
   'gemini-import': '整理 Gemini 舊紀錄',
   'self-study': '查自己的程式',
   'chat-search': '聊天時上網查',
+  'chat-summary': '整理剛剛聊到哪裡',
   busy: '出門／回來',
   'busy-plan': '排今晚的作息',
   goals: '今天的目標',
