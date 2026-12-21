@@ -992,7 +992,8 @@ async function generateSmartContent(
         contents,
         config: skipThinking ? baseConfig : { ...baseConfig, thinkingConfig },
       });
-      if (response && response.text) {
+      // 12/21：只呼叫工具、沒有文字（例如 LINE 聊天直接 web_search）也算成功；以前會被當成失敗，換完所有模型後報「All Gemini models exhausted」
+      if (hasReply(response)) {
         if (DEFAULT_CASCADE.includes(model)) lastWorkingModel = model;
         usage.record(model, response.usageMetadata, Date.now() - t0);
         return { response, usedModel: model };
@@ -1016,7 +1017,7 @@ async function generateSmartContent(
             contents,
             config: baseConfig,
           });
-          if (fallbackRes && fallbackRes.text) {
+          if (hasReply(fallbackRes)) {
             noThinkingConfigModels.add(model);
             if (DEFAULT_CASCADE.includes(model)) lastWorkingModel = model;
             usage.record(model, fallbackRes.usageMetadata, Date.now() - t0);
@@ -1037,6 +1038,13 @@ async function generateSmartContent(
  * 串流版的模型輪替：逐一嘗試模型，直到某個模型成功吐出第一段文字。
  * 一旦開始輸出就不再切換模型（文字已經送到前端了），中途出錯直接拋出。
  */
+/** 模型有回東西：有文字，或有工具呼叫 */
+function hasReply(res: any): boolean {
+  if (!res) return false;
+  const parts: any[] = res.candidates?.[0]?.content?.parts || [];
+  return parts.some((p) => p && (p.functionCall || (typeof p.text === 'string' && p.text && !p.thought)));
+}
+
 async function streamSmartContent(
   ai: GoogleGenAI,
   contents: any,
