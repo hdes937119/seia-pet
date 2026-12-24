@@ -181,7 +181,8 @@ const selfAware = createSelfAware({
 // 11/19 主人決定：所有對話和判斷都交給 Gemini 4 Hydrogen（思考程度 low，見 thinkingConfigFor）。
 // .env 的 MAIN_MODEL 可以整個換掉；LITE_MODEL 是以前用 flash-lite 的輕量工作（挑背景資料、筆記、搜尋…），預設也是 MAIN_MODEL。
 // 畫圖（WARDROBE_MODEL）不在這裡：Hydrogen 只能輸出文字。
-const MAIN_MODEL = process.env.MAIN_MODEL || 'gemini-4-hydrogen';
+// 12/24 主人：換成 Gemini Helium（12/18 推出、取代 Hydrogen，同價、比較快；model id 沒有「4」）
+const MAIN_MODEL = process.env.MAIN_MODEL || 'gemini-helium';
 // 11/21 主人（每月 20 美元）：聊天、LINE、工坊、話頭、委託、主人按的探索用 MAIN_MODEL；其他背景和看螢幕用 BG_MODEL。
 // 真正的分配在 routeModel（看目前的任務名稱），所以下面這些常數只是預設值。
 const BG_MODEL = process.env.BG_MODEL || 'gemini-3.5-flash-lite';
@@ -797,7 +798,8 @@ function isAbortError(err: any) {
 }
 
 // 11/19：主力 Hydrogen；它回 503／被限流時才用後面兩個救急
-const DEFAULT_CASCADE = [...new Set([MAIN_MODEL, 'gemini-3.8-flash', 'gemini-3.5-flash-lite'])];
+// 12/24：Helium 忙線或不存在時，先退回 Hydrogen（品質最接近），再用 Flash
+const DEFAULT_CASCADE = [...new Set([MAIN_MODEL, 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'])];
 
 /** 舊的模型選項（前端存過的偏好、以前寫死的模型）一律當成「自動」＝走主力模型 */
 const LEGACY_MODELS = new Set([
@@ -810,6 +812,8 @@ const LEGACY_MODELS = new Set([
   'gemini-3.1-flash-lite',
   'gemini-flash-lite-latest',
   'gemini-4-argon',
+  // 12/24：以前在面板選「只用 Hydrogen」的，一律當成自動＝Helium
+  'gemini-4-hydrogen',
 ]);
 function normalizeModel(m?: string): string | null {
   const t = String(m || '').trim();

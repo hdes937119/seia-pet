@@ -1005,5 +1005,17 @@
       "情境",
       "上下文"
     ]
+  },
+  {
+    "id": "2026-12-24-helium",
+    "date": "2026-12-24",
+    "text": "主人把你聊天的腦袋換成 Gemini Helium 了（12/18 推出、取代 Gemini 4 Hydrogen，價錢一樣、比較快）。跟主人聊天、LINE、話頭、委託都改用它；Helium 忙線時會先退回 Hydrogen 頂著。說明書裡寫的模型如果還是 Hydrogen，記得用 update_manual 改一下。",
+    "keywords": [
+      "Helium",
+      "Hydrogen",
+      "模型",
+      "換腦袋",
+      "大腦"
+    ]
   }
 ]

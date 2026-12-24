@@ -20,6 +20,8 @@ const PRICES: Array<{ match: RegExp; input: number; cached: number; output: numb
   { match: /image/i, input: 2.0, cached: 0.2, output: 120.0 },
   // 11/19：Gemini 4（官方價；Argon 12/1 起變兩倍，這裡先用漲價後的）
   { match: /4-hydrogen/i, input: 1.5, cached: 0.075, output: 7.5 },
+  // 12/24：Gemini Helium 跟 Hydrogen 同價
+  { match: /helium/i, input: 1.5, cached: 0.075, output: 7.5 },
   { match: /4-neon/i, input: 3.0, cached: 0.3, output: 15.0 },
   { match: /4-(argon|carbon)/i, input: 4.0, cached: 0.4, output: 20.0 },
   { match: /3\.5-flash-lite/i, input: 0.3, cached: 0.03, output: 2.5 },

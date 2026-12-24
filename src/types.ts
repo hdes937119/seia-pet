@@ -94,7 +94,7 @@ export type ChatStyle = 'line' | 'gemini';
 
 export type GeminiModelOption =
   | 'auto'
-  | 'gemini-4-hydrogen'
+  | 'gemini-helium'
   | 'gemini-3.8-flash'
   | 'gemini-3.5-flash-lite';
 
