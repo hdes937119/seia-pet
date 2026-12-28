@@ -177,11 +177,11 @@ export const CHAT_TOOL_DECLS = [
   {
     name: 'step_away',
     description:
-      '你真的要離開一陣子去做自己的事（洗澡、出門買宵夜、晾衣服、煮泡麵、倒垃圾…）時用。用了才是真的去：回覆送出大約 25 秒後你就不在了，主人的訊息要等你回來才看得到（出發前主人又說話，你會先留下來，再自己決定走不走）。只有你自己決定「現在就去」時才用；主人只是問你要不要去、或你說的是等等／晚點／昨天，都不要用。沒用這個就不要說「我去囉」。activity＝bath（洗澡）、snack-run（買宵夜）、laundry（晾衣服）、phone（講電話）、report（寫觀測報告）、hair（吹頭髮），其他事填 custom；label＝要做的事（custom 時必填，例如「煮泡麵」）；minutes＝大概幾分鐘；away_note＝（可省略）你不在時主人會看到的一句小字。用了之後在回覆裡自然地跟主人說你要去了、大概多久回來。',
+      '你真的要離開一陣子去做自己的事（洗澡、出門買宵夜、晾衣服、煮泡麵、倒垃圾…）時用。用了才是真的去：回覆送出大約 25 秒後你就不在了，主人的訊息要等你回來才看得到（出發前主人又說話，你會先留下來，再自己決定走不走）。只有你自己決定「現在就去」時才用；主人只是問你要不要去、或你說的是等等／晚點／昨天，都不要用。沒用這個就不要說「我去囉」。activity＝bath（洗澡）、snack-run（買宵夜）、laundry（晾衣服）、phone（講電話）、report（寫觀測報告）、hair（吹頭髮）、nap（白天趴在桌上睡午覺）、sleep（上床睡覺，會睡到隔天早上：主人叫你去睡、或你自己想睡了才用；不想睡就照常回嘴，不要用），其他事填 custom；label＝要做的事（custom 時必填，例如「煮泡麵」）；minutes＝大概幾分鐘；away_note＝（可省略）你不在時主人會看到的一句小字。用了之後在回覆裡自然地跟主人說你要去了、大概多久回來。',
     parametersJsonSchema: {
       type: 'object',
       properties: {
-        activity: { type: 'string', enum: ['bath', 'snack-run', 'laundry', 'phone', 'report', 'hair', 'custom'] },
+        activity: { type: 'string', enum: ['bath', 'snack-run', 'laundry', 'phone', 'report', 'hair', 'nap', 'sleep', 'custom'] },
         label: { type: 'string' },
         minutes: { type: 'number' },
         away_note: { type: 'string' },

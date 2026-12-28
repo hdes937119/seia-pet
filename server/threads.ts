@@ -93,6 +93,12 @@ function relDue(at: number, hasTime: boolean | undefined, now = Date.now()): str
   const word = diff === 0 ? '今天' : diff === 1 ? '明天' : diff === -1 ? '昨天' : diff === 2 ? '後天' : diff > 0 ? `${diff} 天後` : `${-diff} 天前`;
   return `${word}（${d.getMonth() + 1}/${d.getDate()}${hasTime ? ` ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : ''}）`;
 }
+/** 12/28 第 91 項：她看螢幕的吐槽、逛到的東西、忙碌中的小字 → 不拿來當話頭的材料（「古早」就是這樣被說成主人講的） */
+const SIDE_RE = /^\s*(👀|🧭|（[💨📝💤🛁🛏🏪👕📞])/u;
+/** 說成「你說過／你上次說」的追問 */
+const ATTRIB_RE = /你(上次|之前|剛剛|剛才|昨天|那時)?(說|提|講)|你不是說/;
+/** 對得上原話時不算數的兩字詞 */
+const FOLLOW_STOP = new Set(['主人', '剛剛', '剛才', '上次', '之前', '對了', '本喵', '你說', '說的', '那個', '後來', '怎麼', '什麼', '有沒', '沒有', '你上', '次說', '喵喵']);
 function overlap(a: string, b: string) {
   const x = bigrams(a);
   const y = bigrams(b);
@@ -229,6 +235,7 @@ ${open().map((t) => `${t.id}｜${t.kind}｜${t.topic ? `〔${t.topic}〕` : ''}$
 
 【最近的對話（舊→新）】
 ${lines.map(fmt).join('\n')}
+（標「西雅」的是她自己說的話：她自己做的事、她的感想，不能寫成「主人說過／主人做過」的事。）
 
 請輸出：
 1. summary：這段對話到目前為止的重點（80～160 字）：在聊什麼、已經講定或主人回答了什麼、主人現在的狀態和心情。只寫對話裡真的有的。
@@ -245,17 +252,22 @@ ${lines.map(fmt).join('\n')}
 3. close：已經聊完、主人回答了、或不再相關的話頭 id。
 4. followUp：如果主人現在安靜下來，她過一會兒會自己補一句什麼嗎？（像朋友過幾分鐘又想到「對了，剛剛…」）
    要嘛是 null，要嘛是 { "text": "25 字內、用她的口吻", "score": 0～1, "waitSec": 90～600, "sourceSeqs": [根據哪幾句 #編號] }。
-   對話已經自然結束（道晚安、說要去忙、主人說等等再聊）、或沒有真的值得說的，就給 null。不要問「她最近問過主人的」一樣的事。
+   對話已經自然結束（道晚安、說要去忙、主人說等等再聊）、或沒有真的值得說的，就給 null。說成「你剛剛說／你上次說」的，sourceSeqs 一定要包含主人說的那一句。不要問「她最近問過主人的」一樣的事。
 只輸出一份 JSON：{ "summary": "…", "add": [{ "text": "…", "topic": "…", "due": null, "kind": "plan", "score": 0.6, "sourceSeqs": [120] }], "close": ["t-…"], "followUp": null }`;
   }
 
   /** 聊完之後在背景呼叫（不用等） */
   async function reflect(lines: ChatLine[], persona: string, masterAt: number, now = Date.now()) {
     if (running || now - lastRunAt < COOLDOWN_MS) return;
-    const recent = lines.filter((l) => l.text && l.text.trim()).slice(-14);
+    const recent = lines.filter((l) => l.text && l.text.trim() && !SIDE_RE.test(l.text)).slice(-14);
     if (recent.length < 2) return;
     const validSeqMap = new Map<number, string>();
-    for (const l of recent) if (typeof l.seq === 'number' && l.seq > 0) validSeqMap.set(l.seq, l.text);
+    const roleBySeq = new Map<number, string>();
+    for (const l of recent)
+      if (typeof l.seq === 'number' && l.seq > 0) {
+        validSeqMap.set(l.seq, l.text);
+        roleBySeq.set(l.seq, l.role);
+      }
     running = true;
     lastRunAt = now;
     try {
@@ -295,8 +307,18 @@ ${lines.map(fmt).join('\n')}
       const citedText = fseqs.length
         ? fseqs.map((s) => validSeqMap.get(s) || '').join(' ')
         : recent.map((l) => l.text).join(' ');
-      const hasCitedOverlap = bigrams(ftext).size === 0 || [...bigrams(ftext)].some((g) => bigrams(citedText).has(g));
-      if (ftext && (!validSeqMap.size || fseqs.length > 0) && hasCitedOverlap && !st.asked.slice(-5).some((a) => overlap(a.text, ftext) >= 0.5)) {
+      // 12/28：至少要對上 2 個有意義的兩字詞（以前 1 個就過）
+      const sharedWith = (src: string) => {
+        const s = bigrams(src);
+        let n = 0;
+        for (const g of bigrams(ftext)) if (!FOLLOW_STOP.has(g) && s.has(g)) n++;
+        return n;
+      };
+      const hasCitedOverlap = bigrams(ftext).size === 0 || sharedWith(citedText) >= 2;
+      // 12/28：說成「你說過／你上次說」的，引用的原話一定要是主人說的，而且要對得上主人那句
+      const masterCited = fseqs.filter((s) => roleBySeq.get(s) === 'user').map((s) => validSeqMap.get(s) || '').join(' ');
+      const attribOk = !ATTRIB_RE.test(ftext) || (masterCited.length > 0 && sharedWith(masterCited) >= 2);
+      if (ftext && (!validSeqMap.size || fseqs.length > 0) && hasCitedOverlap && attribOk && !st.asked.slice(-5).some((a) => overlap(a.text, ftext) >= 0.5)) {
         st.followUp = {
           text: ftext.slice(0, 50),
           score: Math.max(0, Math.min(1, Number(f?.score) || 0)),
@@ -306,7 +328,8 @@ ${lines.map(fmt).join('\n')}
           ...(fseqs.length ? { sourceSeqs: fseqs } : {}),
         };
       } else {
-        if (ftext && ((validSeqMap.size && !fseqs.length) || !hasCitedOverlap)) {
+        if (ftext && !attribOk) log(`[話頭] 追問「${ftext.slice(0, 30)}」說成主人講的，但對不上主人的原話，擋掉`);
+        else if (ftext && ((validSeqMap.size && !fseqs.length) || !hasCitedOverlap)) {
           log(`[話頭] 追問「${ftext.slice(0, 30)}」沒有對上原話編號或關鍵詞，擋掉`);
         }
         st.followUp = null;
@@ -339,7 +362,7 @@ ${lines.map(fmt).join('\n')}
     save();
   }
   /** 這件事 24 小時內是不是已經問過了（字面重疊夠多就算） */
-  function askedRecently(text: string, now = Date.now(), hours = 24): boolean {
+  function askedRecently(text: string, now = Date.now(), hours = 72): boolean {
     const t = String(text || '');
     if (!t.trim()) return false;
     // 換個說法也算（「早上教小朋友順利嗎」≈「昨天教小朋友後來有順利嗎」）：至少共用 3 個兩字詞、重疊 34% 以上
@@ -355,12 +378,12 @@ ${lines.map(fmt).join('\n')}
   function askedBlock(now = Date.now()): string {
     const seen = new Set<string>();
     const recent = st.asked
-      .filter((a) => now - a.at < 24 * 3_600_000)
+      .filter((a) => now - a.at < 72 * 3_600_000)
       .reverse()
       .filter((a) => (seen.has(a.text) ? false : (seen.add(a.text), true)))
       .slice(0, 8)
       .reverse();
-    return recent.length ? `【你最近 24 小時已經問過主人的】${recent.map((a) => `「${a.text}」`).join('、')}（同一件事不要再問；主人回答過的就當作知道了）` : '';
+    return recent.length ? `【你最近 3 天已經問過主人的】${recent.map((a) => `「${a.text}」`).join('、')}（同一件事不要再問；主人回答過的就當作知道了）` : '';
   }
 
   function markFollowUpSent(now = Date.now()) {

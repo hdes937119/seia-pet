@@ -93,7 +93,36 @@ export const BUSY_ACTIVITIES: BusyActivity[] = [
     awayNote: '吹風機的聲音好大，她聽不到',
     weight: 1,
   },
+  // 12/28 第 91 項：睡午覺（下午偶爾自己趴著睡，上班時段也可以）、上床睡覺（主人叫她去睡、她也想睡）。不在一般的隨機清單裡（weight 0）
+  {
+    id: 'nap',
+    label: '睡午覺',
+    emoji: '💤',
+    minutes: [20, 45],
+    hours: [12, 18],
+    leave: ['好睏…本喵趴著瞇一下下，{min} 分鐘就好喵…', '眼皮好重…借桌子睡 {min} 分鐘，不准戳我喵…'],
+    awayNote: '她趴在桌上睡著了，醒來才會看到訊息',
+    weight: 0,
+  },
+  {
+    id: 'sleep',
+    label: '睡覺',
+    emoji: '🛏️',
+    minutes: [300, 540],
+    hours: [21, 6],
+    leave: ['那本喵先去睡囉…晚安喵～', '好啦好啦，本喵去床上躺平了，晚安喵…'],
+    awayNote: '她睡得很熟，明天醒來才會看到訊息',
+    weight: 0,
+  },
 ];
+
+/** 上床睡覺：睡到隔天早上 8:30～9:30（最少 1 小時、最多 10 小時） */
+function sleepMinutes(now: number) {
+  const d = new Date(now);
+  const wake = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 8, 30).getTime() + Math.floor(Math.random() * 60) * 60_000;
+  const target = wake > now + 60 * 60_000 ? wake : wake + 24 * 3600_000;
+  return Math.max(60, Math.min(600, Math.round((target - now) / 60_000)));
+}
 
 /** 作息：多久該做一次（天）。沒列的就隨興 */
 export const ROUTINE: Record<string, { everyDays: number; note: string }> = {
@@ -104,6 +133,8 @@ export const ROUTINE: Record<string, { everyDays: number; note: string }> = {
 
 /** 她自己說的事 → 對應到內建的事（「泡澡」也是洗澡） */
 const ALIASES: Array<[RegExp, string]> = [
+  [/午睡|午覺|小睡|瞇一下|打盹|趴著睡/, 'nap'],
+  [/睡覺|去睡|上床|就寢|睡了/, 'sleep'],
   [/澡|淋浴|洗香香/, 'bath'],
   [/宵夜|便利商店|超商|全家|7-?11|買吃的|買點心|買飲料/, 'snack-run'],
   [/晾|收衣|洗衣/, 'laundry'],
@@ -304,7 +335,10 @@ export function createBusy(dataDir: string, deps: BusyDeps) {
       a = p ? { id: p.id, label: p.label, emoji: p.emoji, awayNote: p.awayNote, minutes: p.minutes, leave: p.leave } : null;
     }
     if (!a) return null;
-    const min = Math.max(1, Math.min(120, Math.round(opts.minutes || rand(a.minutes[0], a.minutes[1]))));
+    const min =
+      a.id === 'sleep'
+        ? Math.max(1, Math.min(600, Math.round(opts.minutes || sleepMinutes(now))))
+        : Math.max(1, Math.min(120, Math.round(opts.minutes || rand(a.minutes[0], a.minutes[1]))));
     const line = a.leave[Math.floor(Math.random() * a.leave.length)].replace('{min}', String(min));
     st.current = {
       activity: a.id,
@@ -340,7 +374,8 @@ export function createBusy(dataDir: string, deps: BusyDeps) {
     if (selfCount(now) >= selfPerDay()) return { ok: false, reason: `今天已經自己跑開 ${selfCount(now)} 次了，先陪主人吧（可以跟主人說晚點再去）` };
     const a = resolve(o);
     if (!a) return { ok: false, reason: '沒說要去做什麼' };
-    const minutes = Math.max(3, Math.min(a.id === 'custom' ? 60 : 120, Math.round(Number(o.minutes) || rand(a.minutes[0], a.minutes[1]))));
+    // 上床睡覺不看她說幾分鐘，一律睡到隔天早上
+    const minutes = a.id === 'sleep' ? sleepMinutes(now) : Math.max(3, Math.min(a.id === 'custom' ? 60 : 120, Math.round(Number(o.minutes) || rand(a.minutes[0], a.minutes[1]))));
     st.pending = { activity: a.id, label: a.label, emoji: a.emoji, awayNote: a.awayNote, minutes, at: now + delayMs, via: o.via || 'desktop', leaveText: o.leaveText, context: o.context };
     st.interrupted = null;
     save();
@@ -393,6 +428,17 @@ export function createBusy(dataDir: string, deps: BusyDeps) {
     const justBathed = st.last && /洗澡/.test(st.last.label) && now - st.last.endAt < 15 * 60 * 1000;
     if (st.last && now - st.last.endAt < 40 * 60 * 1000 && !justBathed) return false;
     return Math.random() < (justBathed ? 0.6 : 0.12);
+  }
+
+  /** 12/28 第 91 項：下午要不要趴在桌上睡午覺（每 15 分鐘問一次；累了比較容易；一天最多一次） */
+  function shouldAutoNap(now = Date.now(), tired = false) {
+    if (!st.autoEnabled || isBusy(now) || st.pending) return false;
+    const h = new Date(now).getHours();
+    if (h < 12 || h >= 18) return false;
+    if (st.history.some((x) => x.date === dayKey(now) && x.activity === 'nap')) return false;
+    if (now - deps.lastChatAt() < 10 * 60 * 1000) return false; // 剛聊過，不睡
+    if (st.last && now - st.last.endAt < 40 * 60 * 1000) return false;
+    return Math.random() < (tired ? 0.2 : 0.06);
   }
 
   /** 主人在她不在時傳了訊息 */
@@ -549,6 +595,7 @@ export function createBusy(dataDir: string, deps: BusyDeps) {
 
   return {
     isBusy,
+    shouldAutoNap,
     start,
     plan,
     hasPending,

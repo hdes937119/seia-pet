@@ -242,12 +242,13 @@ export function createRecall(dataDir: string, log: (m: string) => void = console
 
   /** 最近幾句對話（桌面＋LINE，依時間） */
   function recent(n = 12): StreamRecord[] {
-    return recs.slice(-n);
+    // 12/28 第 91 項：依說話時間排（主動說的話要等主人下次聊天才記，編號會比「回來了」晚，照編號排會變成先回來才出門）
+    return [...recs].sort((a, b) => a.at - b.at || a.seq - b.seq).slice(-n);
   }
 
   /** 某段時間的對話（給核心記憶的每晚反思） */
   function between(start: number, end: number): StreamRecord[] {
-    return recs.filter((r) => r.at >= start && r.at < end);
+    return recs.filter((r) => r.at >= start && r.at < end).sort((a, b) => a.at - b.at || a.seq - b.seq);
   }
 
   /** 用編號取單句原話 */

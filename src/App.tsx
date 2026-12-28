@@ -354,10 +354,10 @@ export default function App() {
   const chatAbortRef = useRef<AbortController | null>(null);
   const pendingMediaRef = useRef<PreparedMedia[]>([]);
   // 她在忙（洗澡、出門買宵夜…）：後端決定，這裡只負責顯示倒數
-  const [busyInfo, setBusyInfo] = useState<{ emoji: string; label: string; endAt: number; awayNote: string } | null>(null);
+  const [busyInfo, setBusyInfo] = useState<{ emoji: string; label: string; endAt: number; awayNote: string; activity?: string } | null>(null);
   const applyBusy = useCallback((data: any) => {
     const c = data?.busy ? data.current : null;
-    setBusyInfo(c ? { emoji: c.emoji, label: c.label, endAt: c.endAt, awayNote: c.awayNote } : null);
+    setBusyInfo(c ? { emoji: c.emoji, label: c.label, endAt: c.endAt, awayNote: c.awayNote, activity: c.activity } : null);
   }, []);
   useEffect(() => {
     const load = () =>

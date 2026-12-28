@@ -16,7 +16,7 @@ import {
 } from './server/explore';
 import { searchMusic, extractMusicCommand, describeMusicState, type MusicState } from './server/music';
 import { describePersonality, describeTime, type ClientTime, type PersonalityConfig } from './server/persona';
-import { createEventMemory, isOverduePlan, type MemoryEvent } from './server/eventMemory';
+import { createEventMemory, inferEventActor, isOverduePlan, type MemoryEvent } from './server/eventMemory';
 import { createRelationship, LEVELS } from './server/relationship';
 import { createLineStore, lineApi, lineConfig, verifySignature, type LineConfig, type LineMessage } from './server/line';
 import { createGeminiWebStore, describeGeminiWeb, type GeminiWebItem } from './server/geminiWeb';
@@ -297,6 +297,13 @@ function maybeFollowUp(now = Date.now()) {
     console.log(`[話頭] 「${f.text}」最近問過了，不再問`);
     return;
   }
+  // 12/28 第 91 項：已經有結果的事不再問進度
+  const staleF = staleAskReason(f.text, now);
+  if (staleF) {
+    threads.markFollowUpSent(now);
+    console.log(`[話頭] 追問「${f.text}」：${staleF}，擋掉`);
+    return;
+  }
   if (!proactive.request('followup', now)) return;
   threads.markFollowUpSent(now);
   noteSaid(f.text);
@@ -528,6 +535,7 @@ ${needs.describeForChat()}
 ${describeRecentChat({ withIds: true })}
 ${coreMemory.describeForChat({ withIds: true })}
 ${describeMyRecentLines()}
+${describeClosedEvents()}
 【引用鎖規則】：如果有提到主人的具體事件或剛剛聊過的事，refs 填對應的記憶編號（例如 ["chat_recent"]）；如果只是單純撒嬌、抱怨被晾著或講你自己的事，refs 填 []。背景資料裡沒有的主人行程不要自己編。
 只說一句（25 字內）。只輸出 JSON：{ "text": "…", "emotion": "happy | sad | angry | proud | confused | loving 其中一個", "refs": [] }`;
     const { response } = await generateSmartContent(
@@ -2575,7 +2583,7 @@ function departNow(now = Date.now()) {
 
 /** 她說「我去洗澡囉」這類「現在就要走」的話（問句、晚點、昨天的不算——交給判斷） */
 const LEAVE_RE =
-  /(我|本喵|人家)(就|先|現在|這就|馬上|要|得|該|準備|也)*(去|出門)(洗|泡|沖|買|晾|收|吹|倒|煮|接|講|寫|拿|丟|餵|散步|便利商店|超商|全家|7-?11|廁所)|(洗澡|泡澡|買宵夜|晾衣服|吹頭髮|收衣服)去(了|囉|啦|喵|～|!|！)|(我|本喵)(先)?(離開|閃|走開)一下/;
+  /(我|本喵|人家)(就|先|現在|這就|馬上|要|得|該|準備|也)*(去|出門)(洗|泡|沖|買|晾|收|吹|倒|煮|接|講|寫|拿|丟|餵|散步|便利商店|超商|全家|7-?11|廁所)|(洗澡|泡澡|買宵夜|晾衣服|吹頭髮|收衣服)去(了|囉|啦|喵|～|!|！)|(我|本喵)(先)?(離開|閃|走開)一下|(我|本喵|人家)(就|先|也|要|準備)*去(睡|躺|床上)(了|囉|啦|喵|覺|午覺|一下)/;
 let lastLeaveJudgeAt = 0;
 /** 回覆送出後：用了 step_away → 補上她說了什麼；說了要走卻沒用 → 判斷一次，是真的就讓她去 */
 function checkLeave(reply: string, track: Array<{ name: string; ok: boolean }>, via: 'desktop' | 'line', recent: string) {
@@ -2605,7 +2613,7 @@ async function judgeLeave(reply: string, via: 'desktop' | 'line', recent: string
                 text: `【最近的對話】\n${recent}\n\n西雅（桌寵貓娘）剛剛回主人：「${cleanReply(reply).slice(0, 300)}」
 問題：她這句是不是表示自己「現在、馬上」要離開一陣子去做某件事？
 算「否」的：問句、邀請或建議主人去、說等等／晚點／明天才去、講過去的事、開玩笑或假設、只是去查資料。
-只回 JSON：{"leaving":true或false,"activity":"bath|snack-run|laundry|phone|report|hair|custom","label":"做什麼（中文，例如 煮泡麵）","minutes":大概幾分鐘}`,
+只回 JSON：{"leaving":true或false,"activity":"bath|snack-run|laundry|phone|report|hair|nap|sleep|custom","label":"做什麼（中文，例如 煮泡麵）","minutes":大概幾分鐘}`,
               },
             ],
           },
@@ -2774,7 +2782,17 @@ async function busyTick(now = Date.now()) {
   await routineTick(now);
   if (now - lastBusyRoll < 15 * 60 * 1000 || eventClients.size === 0) return;
   lastBusyRoll = now;
-  if (!busy.shouldAutoStart(now)) return;
+  if (!busy.shouldAutoStart(now)) {
+    // 12/28 第 91 項：下午她在家（上班時段也可以）→ 偶爾趴在桌上睡午覺（累了比較容易）
+    if (!worldEnabled() || presence.isAsleep(now) || world.snapshot().location.where !== 'terra') return;
+    if (!busy.shouldAutoNap(now, stamina.effective().tier !== 'fresh')) return;
+    if (busy.isTogether(now) || (await withMasterNow(now)).yes) return;
+    const n = busy.start({ activity: 'nap' }, now);
+    if (!n) return;
+    pushEvent('busy', busy.snapshot());
+    pushEvent('pet-says', { text: n.line, emotion: 'happy' });
+    return;
+  }
   if (busy.isTogether(now) || (await withMasterNow(now)).yes) return; // 12/1：陪主人的時候不自己跑開
   const r = busy.start({}, now);
   if (!r) return;
@@ -6606,7 +6624,7 @@ ${conversation}
 2. 「明天」「下週二」這類相對日期，要依今天的日期換算成實際日期。
 3. 需要事後關心的事（例如面試、考試、比賽、看醫生、生病），給 followUpDate（通常是事件當天晚上或隔天）；不需要追問就給 null。
 4. 如果對話裡提到舊事件的結果（例如「面試過了」），用 updates 把它標成 resolved 並寫下結果；不要為同一件事新增事件。
-5. summary 用繁體中文、25 字內（主人的事以「主人」開頭）；keyword 是 2~4 字、追問時一定會講到的詞（例如「面試」）。
+5. summary 用繁體中文、25 字內（主人的事以「主人」開頭），不要用「明天、今晚、下週」這類相對時間，要寫成實際日期（例如「12/22 去苗栗辦離職」）；keyword 是 2~4 字、追問時一定會講到的詞（例如「面試」）。
    gist 是同一件事「記不太清楚時」的模糊版：拿掉所有數字、人名、地名、時間和細節，只留大概（例如「主人工作上遇到很麻煩的事」）；feeling 是主人當時的情緒（2~4 字，例如「很煩」「超開心」「很緊張」）。
    sourceSeqs：這筆事件或更新是根據【新的對話】裡哪幾句來的，填那幾句開頭的 #編號（例如 [120, 121]，最多 4 個）。
 6. 沒有值得記的就回傳空陣列，寧缺勿濫。
@@ -7181,6 +7199,55 @@ function checkCitationLock(
  *  2. Flash 檢查：看有沒有把背景資料裡完全沒有的「主人的行程、事件、經歷」當成真的說或問
  * Flash 檢查本身網路出錯時放行（第一道引用鎖已經先擋過）。
  */
+// ===== 12/28 第 91 項：已經有結果、或已經過去的事 → 不能再問「準備好了嗎／進度怎麼樣／什麼時候要…」 =====
+const STALE_ASK_RE = /進度|準備好|準備得|什麼時候(要|會|才|開始|動工|搬|去)|後來(有|怎麼樣|呢|順利)|還沒|順利(嗎|去|辦|搬)|有沒有(去|順利|辦|搬|開始)|動工|要開始了|開始了沒|怎麼樣了/;
+function closedEvents(now = Date.now(), days = 45) {
+  return eventMemory
+    .list()
+    .filter((e) => (e.status === 'resolved' || e.status === 'expired') && inferEventActor(e) === 'master' && now - e.createdAt < days * 86_400_000 && String(e.keyword || '').length >= 2);
+}
+function staleAskReason(text: string, now = Date.now()): string {
+  const t = String(text || '');
+  if (!STALE_ASK_RE.test(t)) return '';
+  const openKeys = new Set(eventMemory.list().filter((e) => e.status === 'open').map((e) => e.keyword));
+  for (const e of closedEvents(now)) {
+    if (openKeys.has(e.keyword) || !t.includes(e.keyword)) continue;
+    return `「${e.keyword}」這件事已經有結果或已經過去了（${e.date} ${e.summary}${e.outcome ? `；結果：${e.outcome}` : ''}），不要再問進度或準備好了沒`;
+  }
+  return '';
+}
+/** 給打招呼、報時、主動搭話：最近已經有結果的事（讓她知道不用再問） */
+function describeClosedEvents(now = Date.now()): string {
+  const list = closedEvents(now, 30)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 8);
+  if (!list.length) return '';
+  return `【已經有結果或已經過去的事（不要再問進度、準備好了沒、什麼時候要做）】\n${list
+    .map((e) => `- ${e.date} ${e.summary}${e.outcome ? `（結果：${e.outcome}）` : e.status === 'expired' ? '（已經過了預定時間）' : '（已經完成）'}`)
+    .join('\n')}`;
+}
+/** 舊的「打算」被後來完成的事取代了（例如「幫貓貓做專屬小屋」→「愛的小屋完成了」）→ 結案 */
+const SUPERSEDE_STOP = new Set(['主人', '計畫', '準備', '西雅', '貓貓', '一起']);
+function closeSupersededEvents(now = Date.now()) {
+  const all = eventMemory.list();
+  const done = all.filter((e) => e.status === 'resolved' && inferEventActor(e) === 'master');
+  let n = 0;
+  for (const e of all) {
+    if (e.status !== 'open' || inferEventActor(e) !== 'master') continue;
+    if (e.followUpAt && e.followUpAt > now) continue;
+    const kw = String(e.keyword || '');
+    const grams: string[] = [];
+    for (let i = 0; i + 2 <= kw.length; i++) if (!SUPERSEDE_STOP.has(kw.slice(i, i + 2))) grams.push(kw.slice(i, i + 2));
+    if (!grams.length) continue;
+    const later = done.find((x) => x.id !== e.id && x.createdAt > e.createdAt && grams.some((g) => String(x.keyword || '').includes(g)));
+    if (!later) continue;
+    eventMemory.update(e.id, { status: 'resolved', outcome: `後來：${later.date} ${later.summary}`.slice(0, 80) });
+    console.log(`[事件記憶] 「${e.summary}」被後來的「${later.summary}」取代，結案`);
+    n++;
+  }
+  return n;
+}
+
 async function checkGreeting(
   text: string,
   context: string,
@@ -7190,6 +7257,8 @@ async function checkGreeting(
 ): Promise<{ ok: boolean; reason: string }> {
   const t = String(text || '').trim();
   if (!t) return { ok: false, reason: '沒有說話' };
+  const stale = staleAskReason(t);
+  if (stale && !(dueEvent?.keyword && t.includes(dueEvent.keyword))) return { ok: false, reason: stale };
   if (allowedRefs) {
     const lock = checkCitationLock(t, rawRefs, allowedRefs, dueEvent);
     if (!lock.ok) return lock;
@@ -7208,6 +7277,7 @@ async function checkGreeting(
             {
               text: `下面是一個桌寵要對主人說的話，和她說話前拿到的全部背景資料。
 請檢查：這句話有沒有把「背景資料裡完全找不到的」主人的行程、事件、經歷當成真的來說或來問（例如說主人今天去做了某件事、問某件事的結果，但背景資料裡根本沒有）？
+另外，把「她自己做過、說過的事」說成主人的（例如「你上次說…」「你之前…」，但背景資料裡那句其實是她自己講的），也算編造。
 以下都不算：問候、時間、天氣、她自己的事和感受、${worldEnabled() ? '河木鎮的事' : '故事或世界設定裡的事'}、玩笑和比喻、單純好奇地問主人剛剛去了哪裡（沒有先假設答案）。
 只輸出 JSON：{ "fabricated": true 或 false, "what": "編出來的是什麼（沒有就空字串）" }
 
@@ -7432,6 +7502,7 @@ ${describeGreetingChat(chatAll)}
 ${describeMyRecentLines()}
 ${coreMemory.describeForChat({ withIds: true })}
 ${threads.askedBlock()}
+${describeClosedEvents()}
 
 【現在的情況】：${situation}
 ${worldCtx.situation ? `${worldCtx.situation}\n（鎮上的人：${world.snapshot().residents.map((r) => `${r.name}（${r.role}）`).join('、')}；地點：${world.snapshot().places.map((p) => p.name).join('、')}）` : ''}
@@ -8210,6 +8281,9 @@ async function startServer() {
   setInterval(() => void widgetReminderTick(), 30 * 1000);
   // 話頭：主人安靜一陣子後，她可能自己補一句（每 30 秒看一次）
   setInterval(() => maybeFollowUp(), 30 * 1000);
+  // 12/28 第 91 項：舊的打算被後來完成的事取代 → 結案（開機 1 分鐘後，之後每小時）
+  setTimeout(() => closeSupersededEvents(), 60 * 1000);
+  setInterval(() => closeSupersededEvents(), 60 * 60 * 1000);
   // 工坊：心血來潮自己做小作品（每 20 分鐘擲一次骰子）
   // 她自己的時間：想一想要不要做點什麼（工坊、畫圖…，見 server/autonomy.ts）；開機 5 分鐘後先看一次
   setInterval(() => void usageTask('autonomy', () => maybeAutonomy()), 20 * 60 * 1000);

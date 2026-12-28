@@ -38,7 +38,7 @@ interface PetStageProps {
   onOpenDiscovery?: () => void;
   onDismissDiscovery?: () => void;
   /** 她在忙（洗澡、出門…）：不顯示立繪，改顯示「不在」的小卡和倒數 */
-  away?: { emoji: string; label: string; endAt: number; awayNote: string } | null;
+  away?: { emoji: string; label: string; endAt: number; awayNote: string; activity?: string } | null;
   onCallBack?: () => void;
 }
 
@@ -73,6 +73,37 @@ const AwayCard: React.FC<{ away: NonNullable<PetStageProps['away']>; onCallBack?
     </div>
   );
 };
+
+/** 12/28 第 91 項：睡午覺、睡覺不顯示「不在」的小卡，改顯示她睡著的圖（整幅場景圖，先試試看） */
+const SLEEP_SCENES: Record<string, string> = {
+  nap: '/pet/sleep/nap-desk.webp',
+  sleep: '/pet/sleep/sleep-bed.webp',
+};
+const SleepCard: React.FC<{ away: NonNullable<PetStageProps['away']>; onCallBack?: () => void }> = ({ away, onCallBack }) => (
+  <div className="absolute inset-x-[3%] bottom-[10%] z-30 flex flex-col items-center gap-1.5">
+    <img
+      src={SLEEP_SCENES[away.activity || '']}
+      alt={`${persona().name}在${away.label}`}
+      draggable={false}
+      className="w-full rounded-2xl border border-purple-400/40 shadow-xl select-none"
+    />
+    <div className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-slate-950/75 text-slate-200 backdrop-blur-md">
+      <span className="text-[11px] leading-snug">💤 {away.awayNote}</span>
+      {onCallBack && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onCallBack();
+          }}
+          className="shrink-0 px-2 py-0.5 rounded-lg text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300"
+        >
+          叫醒她
+        </button>
+      )}
+    </div>
+  </div>
+);
 
 export const PetStage: React.FC<PetStageProps> = ({
   visualMode,
@@ -157,7 +188,12 @@ export const PetStage: React.FC<PetStageProps> = ({
         className="absolute inset-0 cursor-pointer"
         title="左鍵：聊天 · 右鍵：選單 · 按住頭：摸頭"
       >
-        {away && <AwayCard away={away} onCallBack={onCallBack} />}
+        {away &&
+          (SLEEP_SCENES[away.activity || ''] ? (
+            <SleepCard away={away} onCallBack={onCallBack} />
+          ) : (
+            <AwayCard away={away} onCallBack={onCallBack} />
+          ))}
 
         {!away && visualMode === 'chibi' && (
           <ChibiPet
