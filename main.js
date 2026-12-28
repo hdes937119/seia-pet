@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, desktopCapturer, screen, globalShortcut, p
 import path from 'path';
 import http from 'http';
 import fs from 'fs';
+import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -67,6 +68,8 @@ ipcMain.on('set-pin-mode', (_event, mode) => {
 
 function createWindow() {
     mainWindow = new BrowserWindow({
+        // 12/28：西雅的頭像（工作列、Alt+Tab）
+        icon: path.join(__dirname, 'assets', 'seia.ico'),
         // 寬型橫向版面：主立繪與愛的小屋舞台＋側邊獨立對話視窗（水平並列）
         width: 900,
         height: 540,
@@ -951,6 +954,43 @@ app.whenReady().then(() => {
     registerVoiceHotkey();
     registerSummonHotkey();
     startPlaytestServer();
+    // 12/28：主視窗被關掉（工作列關閉、Alt+F4）也一樣完整收工
+    mainWindow.on('closed', () => {
+        shutdownPet('桌寵視窗關掉了');
+        app.quit();
+    });
+});
+
+// 12/28：關掉桌寵＝完整收工（跟 stop-pet.bat 一樣：關背景程式、記憶上傳雲端、程式推上 GitHub）
+// stop-pet.bat 自己在跑的時候（restart-pet.bat 也會呼叫它）會留一個 logs\stopping.flag，這時候不要再叫一次
+let shuttingDown = false;
+function shutdownPet(why) {
+    if (shuttingDown || process.platform !== 'win32') return;
+    shuttingDown = true;
+    try {
+        const flag = path.join(__dirname, 'logs', 'stopping.flag');
+        if (fs.existsSync(flag) && Date.now() - fs.statSync(flag).mtimeMs < 3 * 60 * 1000) {
+            console.log(`[收工] stop-pet.bat 已經在跑了（${why}），不重複`);
+            return;
+        }
+        const bat = path.join(__dirname, 'stop-pet.bat');
+        const child = spawn('cmd.exe', ['/d', '/c', `start "seia-stop" /min cmd /c ""${bat}""`], {
+            cwd: __dirname,
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+            windowsVerbatimArguments: true,
+        });
+        child.unref();
+        console.log(`[收工] ${why}：執行 stop-pet.bat（關背景程式、上傳記憶）`);
+    } catch (err) {
+        console.log(`[收工] ⚠️ 叫不動 stop-pet.bat：${err?.message || err}`);
+    }
+}
+// 右鍵選單「讓她休息」
+ipcMain.on('shutdown-pet', () => {
+    shutdownPet('主人按了讓她休息');
+    app.quit();
 });
 
 app.on('will-quit', () => {

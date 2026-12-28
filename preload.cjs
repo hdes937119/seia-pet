@@ -2,6 +2,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   getScreenId: () => ipcRenderer.invoke('get-screen'),
+  // 12/28：讓她休息＝關桌寵＋完整收工（上傳記憶）
+  shutdownPet: () => ipcRenderer.send('shutdown-pet'),
   // 12/7：拍一張螢幕（JPEG，長寬不超過 maxW×maxH）
   snapScreen: (maxW, maxH) => ipcRenderer.invoke('snap-screen', maxW, maxH),
   // 角落把手拖動整個桌寵視窗

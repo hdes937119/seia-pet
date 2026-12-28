@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { BookOpen, Film, Settings2, Monitor, MessageCircle, Mic, Music2, Puzzle, Home } from 'lucide-react';
+import { BookOpen, Film, Settings2, Monitor, MessageCircle, Mic, Music2, Puzzle, Home, Power } from 'lucide-react';
 import {
   PersonalityConfig,
   MemoryKeyword,
@@ -1211,6 +1211,17 @@ export default function App() {
       active: settingsOpen,
       onSelect: () => (settingsOpen ? setSettingsOpen(false) : openSettings(settingsTab)),
     },
+    {
+      // 12/28：讓她休息＝關掉桌寵並完整收工（背景程式一起關、記憶上傳雲端），不用再按 stop-pet.bat
+      id: 'rest',
+      label: '讓她休息',
+      icon: <Power className="w-5 h-5" />,
+      onSelect: () => {
+        const api = (window as any).electronAPI;
+        if (!api?.shutdownPet) return;
+        if (window.confirm('讓西雅休息嗎？\n會關掉桌寵（語音、LINE 也會一起關），並把她的記憶上傳到雲端。')) api.shutdownPet();
+      },
+    },
   ];
 
   // 沒碰她就躲起來（只剩呆毛）：設定記在 localStorage
@@ -1478,8 +1489,8 @@ export default function App() {
         center={{ x: radialMenu.x, y: radialMenu.y }}
         items={radialItems}
         // 多了「音樂」共 8 顆按鈕 → 半徑和展開角度加大，按鈕才不會疊在一起
-        radius={128}
-        spreadDeg={170}
+        radius={140}
+        spreadDeg={185}
         onClose={() => setRadialMenu((m) => ({ ...m, open: false }))}
       />
 

@@ -7,7 +7,11 @@
  * 這裡只放：工具宣告、跑工具的循環（串流和非串流）。真正執行工具的程式在 server.ts（要用到很多模組）。
  */
 
-export const MAX_ROUNDS = 3;
+// 12/28：3→5。以前她一層一層翻資料夾，第 4 次就被擋，最後一句話都沒說（前端只好補「本喵聽到了」）
+export const MAX_ROUNDS = 5;
+/** 12/28：最後一輪不給用工具，一定要用目前查到的東西回答主人 */
+const LAST_ROUND_NOTE =
+  '（系統提醒：這一輪的工具次數用完了，不能再用工具。直接根據上面已經查到的內容回答主人；還沒查完的部分就照實說查到哪裡、等一下或下次再接著查，不要說已經做完。）';
 
 export const CHAT_TOOL_DECLS = [
   {
@@ -244,6 +248,10 @@ export async function runToolLoopStream(
       fullText += t;
       onText(t);
     };
+    if (round === MAX_ROUNDS && round > 0) {
+      log(`[聊天工具] 工具用了 ${MAX_ROUNDS} 輪，最後一輪不給工具、請她直接回答`);
+      contents.push({ role: 'user', parts: [{ text: LAST_ROUND_NOTE }] });
+    }
     const r = await streamOnce(contents, round, wrapped);
     const fcs = r.parts.filter((p) => p && p.functionCall);
     if (!fcs.length || round === MAX_ROUNDS) {
@@ -279,6 +287,10 @@ export async function runToolLoop(
   let fullText = '';
   const calls: string[] = [];
   for (let round = 0; round <= MAX_ROUNDS; round++) {
+    if (round === MAX_ROUNDS && round > 0) {
+      log(`[聊天工具] (LINE) 工具用了 ${MAX_ROUNDS} 輪，最後一輪不給工具、請她直接回答`);
+      contents.push({ role: 'user', parts: [{ text: LAST_ROUND_NOTE }] });
+    }
     const r = await generateOnce(contents, round);
     const text = r.parts.filter((p) => p && typeof p.text === 'string' && !p.thought).map((p) => p.text).join('');
     if (text) fullText += (fullText && !/\n$/.test(fullText) ? '\n' : '') + text;

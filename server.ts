@@ -65,7 +65,7 @@ import { isRainingNow, quirkPrompt } from './server/quirks';
 import { pickContext, type PickResult } from './server/contextPicker';
 import { repeatedPhrases, repeatPrompt, repeatHits, cleanReply, ticWords, ticPrompt } from './server/repeatGuard';
 import { createBrowser } from './server/browser';
-import { CHAT_TOOL_DECLS, runToolLoopStream, runToolLoop, type ToolRunner } from './server/chatTools';
+import { CHAT_TOOL_DECLS, MAX_ROUNDS as CHAT_MAX_ROUNDS, runToolLoopStream, runToolLoop, type ToolRunner } from './server/chatTools';
 import { createChatSummary } from './server/chatSummary';
 import { createToolbox } from './server/toolbox';
 import { isWorkshopMissing } from './server/winText';
@@ -4652,7 +4652,9 @@ async function streamChatWithTools(
     let lastError: any = null;
     for (const model of fixed ? [fixed] : modelsToTryFor(preferredModel)) {
       if (abortSignal.aborted) throw new DOMException('Client disconnected', 'AbortError');
-      const base = { ...config, tools: [{ functionDeclarations: CHAT_TOOL_DECLS }], abortSignal };
+      // 12/28：最後一輪關掉工具（toolConfig NONE），她一定會用文字回答
+      const base: Record<string, any> = { ...config, tools: [{ functionDeclarations: CHAT_TOOL_DECLS }], abortSignal };
+      if (round >= CHAT_MAX_ROUNDS) base.toolConfig = { functionCallingConfig: { mode: 'NONE' } };
       const attempts: Array<Record<string, any>> = [];
       if (!noThinkingConfigModels.has(model)) attempts.push({ ...base, thinkingConfig: thinkingConfigFor(model) });
       attempts.push(base);
@@ -4782,14 +4784,16 @@ async function inspectSelf(question: string): Promise<string> {
 async function generateChatWithTools(ai: GoogleGenAI, contents: any[], config: Record<string, any>, preferredModel: string | undefined, runTool: ToolRunner) {
   let fixed: string | null = null;
   const withTools = { ...config, tools: [{ functionDeclarations: CHAT_TOOL_DECLS }] };
-  const generateOnce = async (cts: any[]) => {
+  const generateOnce = async (cts: any[], round = 0) => {
+    // 12/28：最後一輪關掉工具，一定用文字回答
+    const lastRound = round >= CHAT_MAX_ROUNDS ? { toolConfig: { functionCallingConfig: { mode: 'NONE' } } } : {};
     if (!fixed) {
       const { response, usedModel } = await generateSmartContent(ai, cts, withTools, preferredModel);
       fixed = usedModel;
       return { parts: response.candidates?.[0]?.content?.parts || [] };
     }
     const t0 = Date.now();
-    const cfg: any = noThinkingConfigModels.has(fixed) ? withTools : { ...withTools, thinkingConfig: thinkingConfigFor(fixed) };
+    const cfg: any = noThinkingConfigModels.has(fixed) ? { ...withTools, ...lastRound } : { ...withTools, ...lastRound, thinkingConfig: thinkingConfigFor(fixed) };
     const response: any = await ai.models.generateContent({ model: fixed, contents: cts, config: cfg });
     usage.record(fixed, response.usageMetadata, Date.now() - t0);
     return { parts: response.candidates?.[0]?.content?.parts || [] };
