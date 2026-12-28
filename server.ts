@@ -1400,6 +1400,8 @@ function buildSystemPrompt(
     話頭: threads.describeForChat(Date.now(), undefined, String(recentText || '').split('\n').pop() || ''),
     以前聊過: recall.describeForChat(String(recentText || '').split('\n').pop() || ''),
     往事: eventContext ? `${eventContext}\n（以上是你記得的主人往事。只能根據這些內容提起往事，不要捏造沒發生過的事。）` : '',
+    // 12/28 第 92 項：已經有結果的事（聊天時也不要再問進度）
+    已結案: describeClosedEvents(),
     Gemini網頁: describeGeminiWeb(geminiWebStore, /gemini|問ai|問 ai/i.test(String(recentText || '').split('\n').pop() || '')),
     問過Gemini: geminiArchive.describeForChat(String(recentText || '').split('\n').pop() || ''),
     興趣: innerLife.describeForChat(),
@@ -1790,6 +1792,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     threads.masterSpoke();
     lastMasterChannel = 'desktop';
     presence.noteMasterText(String(lastUserText));
+    maybeUpdateMemories(String(lastUserText), 'desktop'); // 12/28 第 92 項
     if (worldEnabled()) {
       presence.wakeUp();
       needs.satisfy('social', 12);
@@ -2528,12 +2531,12 @@ async function busyReturn(fin: NonNullable<ReturnType<typeof busy.finishIfDue>>)
                 {
                   text: `你是桌寵貓娘「西雅」。${persona.traits}
 你剛剛去${activity.label}（${Math.round((Math.min(Date.now(), activity.endAt) - activity.startAt) / 60000)} 分鐘），現在回來了。
-${activity.context ? `【出發前的對話】\n${activity.context}\n` : ''}${activity.leaveText ? `你出發時說：「${activity.leaveText}」\n` : ''}${
+${/睡/.test(activity.label) ? '（你剛剛是在睡覺，現在剛睡醒：用剛醒來迷迷糊糊的語氣，不要說「我回來了」）\n' : ''}${activity.context ? `【出發前的對話】\n${activity.context}\n` : ''}${activity.leaveText ? `你出發時說：「${activity.leaveText}」\n` : ''}${
                     missed.length
                       ? `主人在你不在的時候傳了這些訊息（舊→新）：\n${missed.map((m) => `- ${m.text}`).join('\n')}\n用你平常 LINE 聊天的口吻回主人：先自然地說你回來了（可以提一句剛剛${activity.label}的小細節），再回應主人的訊息。40～100 字，一則就好，不要用 Markdown。`
                       : `主人在你不在的時候沒有傳訊息。用一句話自然地說你回來了，可以提一個剛剛${activity.label}的小細節。15～50 字，不要用 Markdown。`
                   }
-要跟出發前說的話接得上：答應要帶的東西、說要做的事，回來就照那樣講（買了什麼、做好了沒）；沒提過的大事不要編。
+要跟出發前說的話接得上：答應要帶的東西、說要做的事，回來就照那樣講（買了什麼、做好了沒）；沒提過的大事不要編。小細節只能是你自己身上的事或感受（例如差點燙到耳朵、水有點燙）；出發前沒答應、主人也沒拜託的話，不要說你買了／帶了什麼東西給主人，也不要說你遇到了誰、發生了什麼大事。
 最後加上情緒標記 <!--EMOTION:happy|sad|angry|proud|confused|loving|hungry-->。`,
                 },
               ],
@@ -6620,6 +6623,7 @@ ${conversation}
 規則：
 1. 主要記「主人本人」的事（actor 填 "master"）：計畫與行程（面試、考試、出遊、看醫生、截止日）、生活大小事、身體狀況、心情起伏、遊戲進度里程碑。
    不要記：純閒聊、螢幕吐槽、貓貓推薦的影片文章、已經在舊事件裡的重複內容。
+   貓貓自己說她買了、帶了、遇到了什麼（例如出門回來說幫主人帶了飯糰），是貓貓的事（actor 填 "seia"），除非主人自己確認拿到了。
    注意區分「誰做的事（actor）」：主人的事填 "master"、貓貓（西雅）自己的事填 "seia"${worldEnabled() ? '、河木鎮故事裡的事填 "world"，絕對不要把貓貓或河木鎮的事寫成「主人」做的。' : '、故事或世界設定裡的事填 "world"，絕對不要把貓貓或故事裡的事寫成「主人」做的。'}
 2. 「明天」「下週二」這類相對日期，要依今天的日期換算成實際日期。
 3. 需要事後關心的事（例如面試、考試、比賽、看醫生、生病），給 followUpDate（通常是事件當天晚上或隔天）；不需要追問就給 null。
@@ -6819,6 +6823,7 @@ ${coreMemory.describeForReflect()}
 
 【這段時間主人身上發生的事（事件記憶）】
 ${events || '（沒有）'}
+${describeClosedEvents()}
 【主人的長期檔案（零散的關鍵字）】
 ${keywords || '（沒有）'}
 【你們現在的關係】：${rel.level.name}，你的心情：${rel.moodLabel.label}
@@ -6833,6 +6838,7 @@ ${convo}
 - 不要推測主人沒說過的私事（健康、感情、金錢、家人）。
 - 不要想太多：主人回得短、沒回、沒採用你的提議，最常見的原因是他在忙或累了，不是不喜歡你。「主人冷落你、不想理你、討厭什麼」這類偏負面的推論，一定要標 negative: true（會先算「還不確定」），而且要寫成可以被推翻的樣子。
 - 舊筆記：這段時間又看到同樣的事 → confirm（附新根據與 sourceSeqs）；理解變了 → update；寫錯了、已經不對了 → remove。沒看到相關的就不用動。
+- 筆記裡寫成「計畫中、還沒發生」的事，如果上面【已經有結果或已經過去的事】裡已經有結果，就 update 成現在的狀況（例如「打算搬家」→「已經搬到新北的新家」），或整條 remove。
 - 兩塊各最多 ${CORE_MAX_PER} 條，寧缺勿濫；這次最多 8 個修改；沒有值得改的就給空陣列。
 只輸出 JSON：{ "ops": [ { "op": "add", "about": "master", "text": "…", "evidence": "…", "sourceSeqs": [120], "negative": false }, { "op": "confirm", "id": "c-…", "evidence": "…", "sourceSeqs": [125] }, { "op": "update", "id": "c-…", "text": "…", "evidence": "…", "sourceSeqs": [125] }, { "op": "remove", "id": "c-…" } ] }`;
     const { response } = await generateSmartContent(
@@ -7199,6 +7205,88 @@ function checkCitationLock(
  *  2. Flash 檢查：看有沒有把背景資料裡完全沒有的「主人的行程、事件、經歷」當成真的說或問
  * Flash 檢查本身網路出錯時放行（第一道引用鎖已經先擋過）。
  */
+// ===== 12/28 第 92 項：主人說了某件事的結果（搬好了、辦完了、不用了）→ 馬上更新舊記憶 =====
+//   事件標結案並寫結果、核心筆記裡「還在計畫中」的部分改成現況或拿掉、對應的話頭關掉。只看主人自己說的話。
+const DONE_RE = /完成|做好|弄好|搞定|搬好|搬完|搬進|住進|辦完|辦好|結束了|考完|交了|報到|上工了|取消|不用了|不去了|沒去|改成|改到|延期|已經|成功了|失敗了|離職了|買到了|拿到了|好了啦|弄完|做完|完了|搬過來|就在.{0,8}(家|這邊|那邊)/;
+let memUpdateAt = 0;
+let memUpdateRunning = false;
+function maybeUpdateMemories(text: string, via: 'desktop' | 'line') {
+  const t = String(text || '').trim();
+  if (t.length < 3 || !DONE_RE.test(t)) return;
+  if (memUpdateRunning || Date.now() - memUpdateAt < 60_000 || usage.capState().capped) return;
+  memUpdateAt = Date.now();
+  void usageTask('memory-update', () => updateMemoriesFromMaster(t, via));
+}
+async function updateMemoriesFromMaster(text: string, via: 'desktop' | 'line') {
+  const ai = getAiClient();
+  if (!ai) return;
+  memUpdateRunning = true;
+  try {
+    const now = Date.now();
+    const d = new Date(now);
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const recent = recall
+      .recent(12)
+      .map((r) => `${r.role === 'user' ? '主人' : '西雅'}${r.ch === 'line' ? '（LINE）' : ''}：${cleanReply(r.text).replace(/\s+/g, ' ').slice(0, 160)}`)
+      .join('\n');
+    const openEv = eventMemory
+      .list()
+      .filter((e) => e.status === 'open' && inferEventActor(e) === 'master')
+      .slice(-25);
+    const openTh = ((threads.snapshot() as any).open || []) as Array<{ id: string; text: string }>;
+    const prompt = `你是桌寵貓娘「西雅」的記憶整理員。主人剛剛${via === 'line' ? '在 LINE 上' : ''}說了一句話，可能是在告訴她某件事的結果或改變（例如搬好家了、離職辦完了、計畫取消了）。請只根據主人自己說的話，更新她的舊記憶。今天是 ${today}。
+
+【主人剛剛說的】${text}
+【最近的對話（舊→新；「西雅」是她自己說的，不算主人說的）】
+${recent || '（沒有）'}
+
+${coreMemory.describeForReflect()}
+
+【還沒結案的事件】
+${openEv.map((e) => `- id=${e.id}｜${e.date}｜${e.summary}`).join('\n') || '（沒有）'}
+【還開著的話頭】
+${openTh.map((x) => `- id=${x.id}｜${x.text}`).join('\n') || '（沒有）'}
+
+規則：
+- 只處理主人「明確說了已經完成、已經改變、已經取消」的事；聽起來只是計畫、猜測、玩笑，或是西雅自己說的，都不要動。不確定就什麼都不做（全部給空陣列）。
+- 事件：對應的事件標 "resolved"（做完了）或 "expired"（取消、不做了），outcome 寫結果（30 字內，用實際日期，例如「12/20 已搬進新北的新家」）。
+- 核心筆記（只能動 master 的）：筆記裡把這件事寫成「還沒發生／計畫中」的部分，改成現在的狀況（update，60 字內，保留原本的語氣）；整條都只是在講這個已經結束的計畫就 remove。evidence 寫「日期＋主人說了什麼」。跟這件事無關的筆記不要動。
+- 話頭：已經有答案、不用再問的話頭 id 放進 closeThreads。
+只輸出 JSON：{ "events": [ { "id": "evt_…", "status": "resolved", "outcome": "…" } ], "core": [ { "op": "update", "id": "c-…", "text": "…", "evidence": "…" }, { "op": "remove", "id": "c-…" } ], "closeThreads": ["t-…"] }`;
+    const { response } = await generateSmartContent(
+      ai,
+      [{ role: 'user', parts: [{ text: prompt }] }],
+      { responseMimeType: 'application/json', temperature: 0.2 },
+      AUTONOMY_MODEL
+    );
+    const out = parseLooseJson(response.text || '{}') || {};
+    const done: string[] = [];
+    const evIds = new Set(openEv.map((e) => e.id));
+    let evChanged = false;
+    for (const u of Array.isArray(out.events) ? out.events.slice(0, 5) : []) {
+      if (!u?.id || !evIds.has(String(u.id)) || !['resolved', 'expired'].includes(u.status)) continue;
+      const e = eventMemory.update(String(u.id), { status: u.status, ...(u.outcome ? { outcome: String(u.outcome).slice(0, 80) } : {}) });
+      if (e) {
+        evChanged = true;
+        done.push(`事件「${e.summary.slice(0, 20)}」→ ${u.status === 'resolved' ? '結案' : '取消'}`);
+      }
+    }
+    if (evChanged) await eventMemory.save();
+    const masterIds = new Set(coreMemory.snapshot().notes.filter((n) => n.about === 'master').map((n) => n.id));
+    const coreOps = (Array.isArray(out.core) ? out.core : [])
+      .filter((o: any) => (o?.op === 'update' || o?.op === 'remove') && masterIds.has(String(o?.id)))
+      .slice(0, 4);
+    if (coreOps.length) done.push(...coreMemory.apply(coreOps, coreDayKey(now), now, false));
+    const closed = threads.closeIds(Array.isArray(out.closeThreads) ? out.closeThreads.slice(0, 5) : []);
+    if (closed) done.push(`關掉 ${closed} 個話頭`);
+    console.log(`[記憶更新] 主人說「${text.slice(0, 30)}」→ ${done.join('、') || '沒有要改的'}`);
+  } catch (err: any) {
+    console.warn('[記憶更新] 失敗：', err?.status || err?.message);
+  } finally {
+    memUpdateRunning = false;
+  }
+}
+
 // ===== 12/28 第 91 項：已經有結果、或已經過去的事 → 不能再問「準備好了嗎／進度怎麼樣／什麼時候要…」 =====
 const STALE_ASK_RE = /進度|準備好|準備得|什麼時候(要|會|才|開始|動工|搬|去)|後來(有|怎麼樣|呢|順利)|還沒|順利(嗎|去|辦|搬)|有沒有(去|順利|辦|搬|開始)|動工|要開始了|開始了沒|怎麼樣了/;
 function closedEvents(now = Date.now(), days = 45) {
@@ -7465,7 +7553,7 @@ app.post('/api/greeting', async (req: Request, res: Response) => {
     const useLastTopic = Boolean(lastTopic && reason !== 'late_night' && reason !== 'hourly' && due.length === 0);
     const extras = [
       dream ? `你昨晚做了一個夢：「${dream}」。可以迷迷糊糊地、不完整地跟主人說一點（像剛醒來還記得的片段）。` : '',
-      anniversaries.length ? `［記憶編號：anniv］${anniversaries.join('；')}。你記得，可以提一句（傲嬌也行）。` : '',
+      anniversaries.length ? `［記憶編號：anniv］${anniversaries.join('；')}。你記得，可以提一句（傲嬌也行）：照這句講這一件就好，不要合併別的事，也不要另外加細節。` : '',
       dueLine,
       Array.isArray(discoveries) && discoveries.length > 0 && !viaLine
         ? `［記憶編號：discover］你在主人不在的時候自己上網逛到了：${discoveries
@@ -7911,6 +7999,7 @@ async function replyOnLine(cfg: LineConfig, batch: LineBatch) {
   threads.masterSpoke();
   lastMasterChannel = 'line';
   presence.noteMasterText(userText);
+  maybeUpdateMemories(userText, 'line'); // 12/28 第 92 項
   lastLineChatAt = Date.now();
   busy.cancelPending(); // 她正要出發 → 先不走
   // 她在忙：先不回（訊息記著，回來會在 LINE 上回你）

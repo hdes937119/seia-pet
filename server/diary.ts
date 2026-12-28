@@ -119,7 +119,7 @@ ${inputs.ownTime?.length ? `今天你自己的時間：${inputs.ownTime.join('�
 規則：
 - diary：80～150 字，像真的日記（有自己的感想、小抱怨、傲嬌），只寫上面真的有的事，不要編新的大事。工坊做壞了、目標沒做完就照實寫，可以不甘心，但不要美化成成功。
 - ${withDream ? 'dream：今晚你做了一個夢，40～80 字，把今天的東西用奇怪、夢一樣的方式拼在一起（可以荒謬、可愛，不要恐怖）。' : 'dream：今晚沒做夢，給 null。'}
-- firsts：只從「今天跟主人有關的事」裡，找出主人和你之間真的「第一次」發生的事（例如第一次一起看流星雨、第一次聊到天亮、第一次一起玩某個遊戲），沒有就給空陣列。每個 15 字內，用「第一次…」開頭。不要從鎮上的事找。
+- firsts：只從「今天跟主人有關的事」裡，找出主人和你之間真的「第一次」發生、而且值得一個月後拿出來講的大事（例如第一次一起看流星雨、第一次聊到天亮、一起完成某件事），最多 1 個，沒有就給空陣列。吃了什麼、看了什麼畫面、玩了哪個遊戲這種日常不算；不確定是不是第一次就不要寫；一件事一句，不要把兩件事寫在一起。15 字內，用「第一次…」開頭。不要從鎮上的事找。
 只輸出 JSON：{ "diary": "…", "dream": ${withDream ? '"…"' : 'null'}, "firsts": [] }`;
   }
 
@@ -137,7 +137,7 @@ ${inputs.ownTime?.length ? `今天你自己的時間：${inputs.ownTime.join('�
       writtenAt: Date.now(),
     };
     st.entries.push(e);
-    for (const f of Array.isArray(out?.firsts) ? out.firsts.slice(0, 2) : []) {
+    for (const f of Array.isArray(out?.firsts) ? out.firsts.slice(0, 1) : []) {
       const title = String(f || '').trim().slice(0, 30);
       if (!title.startsWith('第一次')) continue;
       if (st.anniversaries.some((a) => a.title === title)) continue;
@@ -178,7 +178,8 @@ ${inputs.ownTime?.length ? `今天你自己的時間：${inputs.ownTime.join('�
       const months = years * 12 + (d.getMonth() + 1 - m);
       if (d.getDate() === day && months >= 1 && months < 12) out.push(`今天是${a.title}滿 ${months} 個月`);
     }
-    return out;
+    // 12/28 第 92 項：一天只講一件（以前同一天兩件會被湊成一句「第一次吃羊肉爐和用護毛模式吹頭髮」）；週年、手動記的優先
+    return out.sort((x, y) => Number(/週年/.test(y)) - Number(/週年/.test(x))).slice(0, 1);
   }
 
   /** 還沒講過的夢（不標記） */

@@ -397,7 +397,20 @@ ${lines.map(fmt).join('\n')}
     return { ...st, open: open() };
   }
 
-  return { masterSpoke, afterReply, describeForChat, reflect, dueFollowUp, markFollowUpSent, noteSaid, askedRecently, askedBlock, snapshot };
+  /** 12/28 第 92 項：主人說了結果 → 關掉對應的話頭 */
+  function closeIds(ids: string[]) {
+    const set = new Set((Array.isArray(ids) ? ids : []).map(String));
+    let n = 0;
+    for (const th of st.threads)
+      if (th.status === 'open' && set.has(th.id)) {
+        th.status = 'used';
+        n++;
+      }
+    if (n) save();
+    return n;
+  }
+
+  return { masterSpoke, afterReply, describeForChat, reflect, dueFollowUp, markFollowUpSent, noteSaid, askedRecently, askedBlock, snapshot, closeIds };
 }
 
 export type Threads = ReturnType<typeof createThreads>;
