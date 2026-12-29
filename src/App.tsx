@@ -16,6 +16,7 @@ import { persona, fullName } from './persona';
 import { voiceService } from './services/voiceService';
 import { streamChat, createSentenceSplitter } from './services/chatStream';
 import { splitSegments, typingDelayMs, speakableText, type Segment } from './services/replyRhythm';
+import { refreshStickers } from './services/stickers';
 import { useVoiceInput } from './hooks/useVoiceInput';
 import { usePetState } from './hooks/usePetState';
 import { memoryDecayService } from './services/memoryDecayService';
@@ -536,7 +537,7 @@ export default function App() {
     return 2000;
   };
 
-  const handleSendMessage = async (text: string, opts: { immediate?: boolean; media?: PreparedMedia } = {}) => {
+  const handleSendMessage = async (text: string, opts: { immediate?: boolean; media?: PreparedMedia; sticker?: string } = {}) => {
     markPetInteraction(); // 跟她聊天也算有理她（語音熱鍵送出時不會有點擊）
     if (!text.trim() && !opts.media) return;
     // 主人傳的圖片 / 影片：等到這次真的送出去才清掉（連傳時前一次被取消，附件會跟著下一次一起送）
@@ -560,6 +561,7 @@ export default function App() {
       ...(opts.media
         ? { media: { kind: opts.media.kind, thumb: opts.media.thumb, name: opts.media.name, durationSec: opts.media.durationSec } }
         : {}),
+      ...(opts.sticker ? { sticker: opts.sticker } : {}), // 12/29 第 93 項：主人傳她畫的貼圖
       timestamp: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }),
     };
 
@@ -1004,6 +1006,8 @@ export default function App() {
     // 她自己突然想到要說的話（例如閒置時想起你上次在看的東西）
     'pet-says': (data) => petSays(data),
     busy: (data) => applyBusy(data),
+    // 12/29 第 93 項：她畫好（或拿掉）貼圖 → 重新抓貼圖清單
+    stickers: () => void refreshStickers(),
     meal: (data) => {
       if (data?.status === 'eating') setEatingUntil(Number(data.until) || Date.now() + 45 * 60 * 1000);
       else if (data?.status === 'full') setEatingUntil(0);
@@ -1404,7 +1408,7 @@ export default function App() {
                   className="h-full"
                   onClose={() => setIsChatOpen(false)}
                   messages={chatDisplay}
-                  onSendMessage={(text, media) => handleSendMessage(text, { media })}
+                  onSendMessage={(text, media, sticker) => handleSendMessage(text, { media, sticker })}
                   onInterrupt={handleInterrupt}
                   chatStyle={chatStyle}
                   onToggleChatStyle={() => {}}

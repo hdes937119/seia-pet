@@ -56,6 +56,7 @@ import { createProactive } from './server/proactive';
 import { closingReply } from './server/closing';
 import { createDiary, dayKey as diaryDayKey } from './server/diary';
 import { createWardrobe, type WardrobeItem } from './server/wardrobe';
+import { createStickers, STICKER_NAME_RE, STICKERS_PER_DAY } from './server/stickers';
 import { createAutonomy, type Plan } from './server/autonomy';
 import { createResearch, researchDayKey, PAGE_MAX, type Project } from './server/research';
 import { startGpuYield } from './server/gpuYield';
@@ -1438,7 +1439,7 @@ function buildSystemPrompt(
 - 預設只傳「1 則」訊息，長度照每次附上的【這次回覆的長度】（跟主人這句話的長短、話癆程度有關，超過會被程式切掉）。主人只說「哈哈」「嗯」「好」「晚安」這種短話時，只回一句很短的，或只丟一張貼圖。
 - 像真人傳 LINE：一則只講一件事，不用每次都先感嘆、再重述主人的話、再評論、再給建議、最後反問。
 - 只有真的有兩件不同的事要講時，才用 [[NEXT]] 分成兩三則（最多 3 則，每則 25 字內）。例如：等等！[[NEXT]]我想到了，你可以先打第二階段…
-- 貼圖一定要單獨一則（前後用 [[NEXT]] 隔開），寫成 [[STICKER:名稱]]，名稱只能是：${STICKER_NAMES.join('、')}，不能自己發明。
+- 貼圖一定要單獨一則（前後用 [[NEXT]] 隔開），寫成 [[STICKER:名稱]]，名稱只能是：${stickers.promptList()}，不能自己發明（想要新的貼圖，用 my_sticker 自己畫）。
 - ${chattyRhythm(personality.chatty)}
 - 隱藏標記（KEYWORDS、EMOTION、MUSIC）一律放在整個回覆的最後面；只有下面的微表情標記 ACT 放在最開頭。
 4. 若主人這句話出現新的個人喜好/遊戲/飲食/習慣關鍵字，在文末加上隱藏標記：<!--KEYWORDS:[{"keyword":"詞","category":"preference|habit|game|topic","notes":"簡註"}]-->（若無則不加）。
@@ -2808,6 +2809,8 @@ app.use('/api/busy', (req, res, next) => {
   next();
 });
 app.get('/api/busy', (_req: Request, res: Response) => res.json(busy.snapshot()));
+// 12/29 第 93 項：她畫的聊天貼圖（前端貼圖面板、對話裡的貼圖）
+app.get('/api/stickers', (_req: Request, res: Response) => res.json(stickers.snapshot()));
 // 手動叫她去忙（測試、或主人說「去洗澡吧」）：body { activity?: 'bath' | 'snack-run' | …, minutes? }
 app.post('/api/busy/start', (req: Request, res: Response) => {
   const r = busy.start({ activity: req.body?.activity, minutes: Number(req.body?.minutes) || undefined, manual: true });
@@ -2868,6 +2871,39 @@ const wardrobe = createWardrobe(DATA_DIR, {
   generate: generateWardrobeImage,
   log: (msg) => console.log(msg),
 });
+
+// ===== 12/29 第 93 項：她自己畫的聊天貼圖（server/stickers.ts）=====
+const stickers = createStickers(DATA_DIR, path.resolve(__dirname, 'public'), STICKER_NAMES, (m) => console.log(m));
+let stickerQueue: Promise<void> = Promise.resolve();
+let stickerPending = 0;
+/** 一張一張排隊畫（她一次叫好幾張也不會同時打 API） */
+function queueSticker(o: { name: string; label: string; look: string; emoji: string; replace?: string }) {
+  stickerPending++;
+  stickerQueue = stickerQueue.then(() => drawSticker(o)).catch(() => {});
+}
+async function drawSticker(o: { name: string; label: string; look: string; emoji: string; replace?: string }) {
+  try {
+    const ref = fs.readFileSync(path.join(DATA_DIR, 'reference-sheet.webp'));
+    const prompt = `這是貓娘角色「西雅」的設定圖。請畫一張 LINE 風格的聊天貼圖：Q 版（大約二頭身）的西雅，表情和動作是：${o.look || o.label || o.name}。${
+      o.label ? `圖上用可愛的手寫字加上繁體中文「${o.label}」，字要清楚、不能有錯字。` : '圖上不要有任何文字。'
+    }髮色、貓耳、星星髮飾、尾巴和服裝配色要跟設定圖一樣。只有她一個、置中、外圍加一圈粗白邊（貼紙感），背景是純白色，不要畫框、不要其他人物或場景。`;
+    const out = await generateWardrobeImage(prompt, { mime: 'image/webp', data: ref }, '1:1', '1K');
+    const saved = stickers.saveImage(out.data, out.mime);
+    stickers.add({ name: o.name, label: o.label || o.name, desc: o.look || o.label || o.name, emoji: o.emoji || '🐾', ...saved });
+    if (o.replace && o.replace !== o.name) stickers.retire(o.replace);
+    pushEvent('stickers', stickers.snapshot());
+    const text = `貼圖「${o.name}」畫好了！主人可以點聊天框左邊的笑臉看看喵～`;
+    noteSaid(text);
+    if (eventClients.size) pushEvent('pet-says', { text, emotion: 'proud' });
+  } catch (err: any) {
+    console.warn(`[貼圖] 「${o.name}」沒畫成功：`, err?.status || err?.message);
+    const text = `貼圖「${o.name}」沒畫成功…晚點再試一次好了喵。`;
+    noteSaid(text);
+    if (eventClients.size) pushEvent('pet-says', { text, emotion: 'sad' });
+  } finally {
+    stickerPending = Math.max(0, stickerPending - 1);
+  }
+}
 
 app.use('/api/wardrobe', (req, res, next) => {
   if (req.method !== 'GET' && !req.get('X-Gemini-Pet')) return res.status(403).json({ ok: false, reason: '缺少 X-Gemini-Pet 標頭' });
@@ -4622,6 +4658,29 @@ RESULT.md 的摘要要直接回答主人的問題，並寫清楚：它是什麼�
         const out = await toolbox.run(String(a.tool || ''), ctx.via === 'line' ? 'LINE 聊天' : '聊天');
         if (a.note) toolbox.setNote(String(a.tool || ''), String(a.note));
         return `${out}\n（只挑主人要的重點講，不要整段照貼。）`;
+      }
+      case 'my_sticker': {
+        const act = String(a.action || 'list');
+        if (act === 'list') return stickers.describe();
+        const name = String(a.name || '').trim().replace(/[\[\]:：\s]/g, '');
+        if (act === 'remove') {
+          const ok = stickers.retire(name);
+          if (ok) pushEvent('stickers', stickers.snapshot());
+          return ok ? `拿掉「${name}」了（以前傳過的照樣看得到）。` : `沒有叫「${name}」的貼圖。`;
+        }
+        if (act !== 'make') return 'action 只能是 list、make、remove。';
+        if (!STICKER_NAME_RE.test(name)) return '貼圖名稱要 1～8 個字（中文、英文或數字），不要有符號。';
+        if (stickers.todayCount() + stickerPending >= STICKERS_PER_DAY) return `今天已經畫（或排隊畫）滿 ${STICKERS_PER_DAY} 張了，明天再畫。照實跟主人說。`;
+        if (usage.overBudget()) return '今天的額度用完了，先不要畫。照實跟主人說。';
+        queueSticker({
+          name,
+          label: String(a.label || '').trim().slice(0, 12),
+          look: String(a.look || '').trim().slice(0, 80),
+          emoji: String(a.emoji || '').trim().slice(0, 4),
+          replace: String(a.replace || '').trim(),
+        });
+        console.log(`[貼圖] 她要畫「${name}」：${String(a.look || a.label || '').slice(0, 40)}`);
+        return `開始畫「${name}」了，大約 1 分鐘一張（排在前面的先畫）；畫好會自動登記，主人那邊會跳通知。現在跟主人說你去畫了，不要說已經畫好。`;
       }
       case 'step_away': {
         const r = busy.plan(
@@ -7793,7 +7852,7 @@ function toLineMessages(reply: string): LineMessage[] {
     .split('[[NEXT]]')
     .map((p) => {
       const m = p.match(/^\s*\[\[STICKER:([^\]]+)\]\]\s*$/);
-      if (m) return STICKER_EMOJI[m[1].trim()] || `（${m[1].trim()}）`;
+      if (m) return stickers.emojiFor(m[1].trim()) || STICKER_EMOJI[m[1].trim()] || `（${m[1].trim()}）`;
       return p.replace(/\[\[[^\]]*\]\]/g, '').trim();
     })
     .filter(Boolean);

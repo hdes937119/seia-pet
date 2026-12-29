@@ -4,7 +4,7 @@ import { Paperclip, Film, Send, Smile, Volume2, VolumeX, CheckCheck, Square, Mic
 import { prepareChatMedia, type PreparedMedia } from '../utils/chatMedia';
 import { ChatMessage, ChatStyle, PersonalityConfig, MemoryKeyword, ScreenActivity } from '../types';
 import type { VoiceInputState } from '../hooks/useVoiceInput';
-import { STICKERS } from '../services/replyRhythm';
+import { getSticker, activeStickers, useStickers, type StickerView } from '../services/stickers';
 
 // 把訊息裡的網址變成可點的連結（Electron 裡會由 main.js 交給預設瀏覽器開啟）
 const URL_RE = /(https?:\/\/[^\s]+)/g;
@@ -33,7 +33,7 @@ function renderWithLinks(raw: string): React.ReactNode {
 
 interface ChatInterfaceProps {
   messages: ChatMessage[];
-  onSendMessage: (text: string, media?: PreparedMedia) => Promise<void>;
+  onSendMessage: (text: string, media?: PreparedMedia, sticker?: string) => Promise<void>;
   onInterrupt?: () => void;
   chatStyle: ChatStyle;
   onToggleChatStyle: () => void;
@@ -81,6 +81,9 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
 }) => {
   const [inputText, setInputText] = useState('');
   const [showStickers, setShowStickers] = useState(false);
+  // 12/29 第 93 項：貼圖面板分兩頁：她的貼圖（預設）／以前的互動短語
+  const [stickerTab, setStickerTab] = useState<'pics' | 'phrases'>('pics');
+  useStickers();
   // 準備要傳的圖片 / 影片（按送出才真的傳）
   const [pendingMedia, setPendingMedia] = useState<PreparedMedia | null>(null);
   const [mediaBusy, setMediaBusy] = useState(false);
@@ -131,6 +134,25 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
     setShowStickers(false);
     onSendMessage(stickerText);
   };
+  /** 主人傳她畫的貼圖：畫面上顯示貼圖，她收到的是「（傳了貼圖：…）」 */
+  const sendPicSticker = (s: StickerView) => {
+    setShowStickers(false);
+    onSendMessage(`（傳了貼圖：${s.label}${s.desc && s.desc !== s.label ? `｜${s.desc}` : ''}）`, undefined, s.name);
+  };
+  const stickerTabs = (
+    <div className="flex items-center gap-1 mb-2 text-[11px]">
+      {(['pics', 'phrases'] as const).map((tab) => (
+        <button
+          key={tab}
+          type="button"
+          onClick={() => setStickerTab(tab)}
+          className={`px-2 py-0.5 rounded-lg ${stickerTab === tab ? 'bg-purple-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}
+        >
+          {tab === 'pics' ? `${persona().name}的貼圖` : '互動短語'}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <div
@@ -286,11 +308,21 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     <span className="block px-2.5 py-1.5 text-[11px] leading-snug text-slate-300">{msg.image.title}</span>
                   )}
                 </a>
-              ) : msg.sticker && STICKERS[msg.sticker] ? (
-                <div className="flex flex-col items-center justify-center w-24 h-24 rounded-2xl bg-gradient-to-br from-pink-200/90 to-purple-200/90 border-2 border-white/70 shadow-lg select-none">
-                  <span className="text-4xl leading-none">{STICKERS[msg.sticker].emoji}</span>
-                  <span className="mt-1 text-[11px] font-bold text-purple-800">{STICKERS[msg.sticker].label}</span>
-                </div>
+              ) : msg.sticker && getSticker(msg.sticker) ? (
+                getSticker(msg.sticker)!.img ? (
+                  <img
+                    src={getSticker(msg.sticker)!.img}
+                    alt={getSticker(msg.sticker)!.label}
+                    title={getSticker(msg.sticker)!.label}
+                    draggable={false}
+                    className="w-28 h-28 object-contain rounded-2xl select-none"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center justify-center w-24 h-24 rounded-2xl bg-gradient-to-br from-pink-200/90 to-purple-200/90 border-2 border-white/70 shadow-lg select-none">
+                    <span className="text-4xl leading-none">{getSticker(msg.sticker)!.emoji}</span>
+                    <span className="mt-1 text-[11px] font-bold text-purple-800">{getSticker(msg.sticker)!.label}</span>
+                  </div>
+                )
               ) : (
               <div
                 className={`max-w-[78%] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed shadow-sm ${
@@ -360,9 +392,36 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Sticker Drawer */}
-      {showStickers && (
-        <div className="p-3 bg-slate-900 border-t border-slate-800 grid grid-cols-3 sm:grid-cols-6 gap-2">
+      {/* Sticker Drawer（12/29 第 93 項：她的貼圖／互動短語兩頁） */}
+      {showStickers && stickerTab === 'pics' && (
+        <div className="p-3 bg-slate-900 border-t border-slate-800">
+          {stickerTabs}
+          <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 max-h-56 overflow-y-auto">
+            {activeStickers().map((s) => (
+              <button
+                key={s.name}
+                type="button"
+                onClick={() => sendPicSticker(s)}
+                title={s.desc || s.label}
+                className="flex flex-col items-center justify-center aspect-square rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700 transition-all hover:scale-105 overflow-hidden"
+              >
+                {s.img ? (
+                  <img src={s.img} alt={s.label} draggable={false} className="w-full h-full object-contain" />
+                ) : (
+                  <>
+                    <span className="text-2xl leading-none">{s.emoji}</span>
+                    <span className="mt-1 text-[10px] text-purple-200">{s.label}</span>
+                  </>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {showStickers && stickerTab === 'phrases' && (
+        <div className="p-3 bg-slate-900 border-t border-slate-800">
+          {stickerTabs}
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
           {(persona().canon
             ? [
                 '（摸摸雙子星貓的頭頂）',
@@ -389,6 +448,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
               {sticker}
             </button>
           ))}
+        </div>
         </div>
       )}
 

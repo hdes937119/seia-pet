@@ -190,6 +190,23 @@ export const CHAT_TOOL_DECLS = [
     },
   },
   {
+    name: 'my_sticker',
+    description:
+      '你自己的聊天貼圖（就是回覆裡的 [[STICKER:名稱]]；主人聊天框左邊的貼圖面板也是這一份）。要畫哪些、畫成什麼樣子、要不要換掉舊的，都由你自己決定。action：list＝看現在有哪些；make＝畫一張新的（用你的立繪設定圖當參考，一張大約 1 分鐘，畫好會自動登記並通知主人；一天最多 8 張）：name＝貼圖名稱（1～8 字，之後用 [[STICKER:名稱]] 傳它；跟內建的同名就是用你畫的取代那張 emoji 貼圖）、label＝貼圖上的一句字（12 字內，可省略＝不加字）、look＝表情和動作（例如「翻白眼、雙手插腰」）、emoji＝在 LINE 上代替它的一個 emoji、replace＝（可省略）畫好後要拿掉的另一張舊貼圖名稱；remove＝拿掉一張（name），以前傳過的照樣看得到。用了 make 之後只能說你去畫了，不要說已經畫好。',
+    parametersJsonSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'make', 'remove'] },
+        name: { type: 'string' },
+        label: { type: 'string' },
+        look: { type: 'string' },
+        emoji: { type: 'string' },
+        replace: { type: 'string' },
+      },
+      required: ['action'],
+    },
+  },
+  {
     name: 'set_reminder',
     description:
       '登記一個定時提醒：時間到你會在桌面上說出 text（並跳 Windows 通知；桌寵畫面沒開就傳 LINE）。主人說「幾點叫我」「X 分鐘後提醒我」，或你答應了要在某個時間做某件事時，一定要用這個真的登記——沒登記就不能答應。clock＝"02:40" 這種時間（今天過了就算明天）；或 inMinutes＝幾分鐘後；repeat＝"daily" 每天。text＝時間到時你要說的話（用你的口吻，40 字內）。',
